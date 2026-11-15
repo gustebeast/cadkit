@@ -697,6 +697,9 @@ def export(parts, out_dir, stem="assembly", extras=None, meshed=None, quiet=Fals
             stated[part_name] = more[0]
         if part_name in done or part_name in solids:
             raise ValueError("two parts are both named %r: the viewer addresses parts by name" % part_name)
+        over = None if callable(solid) else getattr(solid, "_cadkit_mesh", None)
+        if over is not None:                     # a mesh-only part (cadkit.mesh_parts)
+            meshed = dict(meshed or {}, **{part_name: over})
         if (meshed or {}).get(part_name) is not None:
             split = [(part_name, solid)]
         else:
