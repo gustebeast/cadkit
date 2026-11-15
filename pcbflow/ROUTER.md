@@ -347,6 +347,74 @@ the cells' distance to each rail's lands answers it; one route.)
 (the key ranks it, and v101's `MATE_STOP` run already lost 2.6 mm on HUB_PHY) and CPU,
 each against `MATE_STOP` and against neither.
 
+## Design note: decide a pair's twist BEFORE routing (proposed 2026-11-14, NOT BUILT)
+
+**What the pair finish's displacements do (output_board, rob_d1 placement; rob_close,
+rob_d1 and rob_kf2 route logs, parsed per displacement).** Each attempt that lays a pair to the rules
+through other nets' space runs `_displace`: one sub-negotiation of up to `PAIR_RENEG_S`
+(120 s), kept only if no more nets are open, the pair has no faults, and it shares nothing.
+
+| run | wins | CPU on wins | losses | CPU on losses | losses ending >20 open |
+|---|---|---|---|---|---|
+| rob_close, first route | 2 | 260 s | 11 | 1387 s | 6 |
+| rob_close, close pass | 2 | 53 s | 9 | 956 s | 4 |
+| rob_d1 | 2 | 246 s | 13 | 1420 s | 5 |
+| rob_kf2 (RENEG 50) | 2 | 54 s | 17 | 970 s | 15 |
+
+- **Wins** are the same few pairs every time, laid through FEW cells: USBA_DP_J (16),
+  MCU_DP (55; 12 in the close pass), USBA_DP (6). They are local pushes.
+- **Losses** are 84-95% of the displacements' CPU. Each spends its whole budget, and 4 in 9
+  to 15 in 17 end with 35-132 open (GND, +3V3D, CAN, ...): a pushed pair re-negotiates far past
+  its own neighbourhood.
+- **USBB_DP/DM and FLASH_DP/DM lose every attempt in every run** and end "layers, vias --
+  no attempt met the rules". Afterwards the router reports them as "the pair crosses itself
+  there -- a placement twist; routing cannot keep it on one layer" (`congestion.pair_dives`).
+  rob_close spends 751 s (first route) + 676 s (close pass) on the two of them; rob_d1
+  605 s. If they are twisted, no displacement CAN win: the fault is topology, not congestion.
+- An anomaly to fix on its own: rob_d1 MCU_DP left 1 net open (was 8), the board better,
+  and was put back, because the keep test also requires the pair fault-free. That is
+  the case `DISPLACE_KEEP_FEWER` was written for (parked: its only A/B was worse).
+
+**The change.** A coupled pair is a ribbon, and in one plane a ribbon keeps its handedness:
+which rail is on the left, seen along the direction of travel. At each end of a hop that
+handedness is fixed by the lands: the outward normal `n` of the part's side the pins sit on,
+and the rail order `d = P - N` across it. Leaving end A, `s_A = sign(n_A x d_A)`; arriving at
+end B, travel is `-n_B`, so `s_B = sign(-n_B x d_B)`. **`s_A != s_B` means a twisted hop:**
+no same-layer coupled route exists, and one rail must change layer once, somewhere. (U10 ->
+U31 on optical, `pair_dives`' own docstring, is this case.) Hops split at pass-through parts
+(`merge_at`), as the pair finish already splits them.
+
+Computed once, after `build_nets` and before the negotiation, for every declared pair hop:
+1. **Negotiation.** A twisted pair is routed relaxed from round 1, budgeted one crossing
+   (max_vias counted with it), instead of being held to its layers for `RELAX_AFTER` (10)
+   rounds it cannot meet.
+2. **Finish.** No displacement whose aim is `layers` or `vias` for a twisted pair. It is
+   laid once, fewest faults, and the fault is reported as placement (the twist, with the
+   parts at each end). Skew and open still get their attempts.
+3. **Placement feedback.** The twist goes into the score / placement report up front (which
+   part to turn, which pin order to swap), not as a post-hoc guess from where a rail dived.
+   `pair_dives` today calls every dive a twist.
+
+**Measure first (seconds, no route).** Run the handedness test on rob_d1's placement for
+every declared pair. It must flag USBB and FLASH and NOT USBA / MCU / GADGET, whose
+displacements do win, or lose to congestion. If it flags none, the USBB / FLASH losses are
+congestion after all and this note is wrong; say so here.
+
+**Risks.**
+1. The outward normal for a pin on a corner or on a BGA / centre pad is ambiguous; such a
+   hop is "unknown" and keeps today's path.
+2. A ribbon CAN un-twist by going round a part's far end (a pass-through clamp, or a
+   connector with pins on two faces). Treat a land with pins on more than one side as
+   unknown.
+3. Relaxing early may let a twisted pair take more vias than the one crossing; budget it
+   at one.
+
+**Gate (one A/B, when memory allows).** The rob_d1 placement, router alone, `OWNROUTE_TWIST`
+0 vs 1, run back to back: finish CPU (expect -600 to -1400 s), first-route open, close-pass
+open, pair faults (must not rise; USBB / FLASH were already faulted), and uncoupled mm.
+Then the 12 optical variants for no regression (optical's USB_HS through U10 may test
+twisted on some placements).
+
 ## Tried and parked (2026-11-14)
 
 Measured negatives, so nobody retries them blind. "Kept on" names a `parked/*` branch
