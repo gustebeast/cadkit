@@ -330,7 +330,8 @@ def _project_guard(stem):
         d_ = up
 
 
-def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, keep_widths=False, singles=False):
+def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, keep_widths=False, singles=False,
+         apply_swaps=False):
     d = os.path.abspath(d)
     stem = _stem(d)
     _project_guard(stem)
@@ -478,6 +479,9 @@ def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, k
         say("WARN " + w_)
         floor.append(w_)
     for w_ in _twist_warns(notes, parts, pl):
+        say("WARN " + w_)
+        floor.append(w_)
+    for w_ in _swap_lines(notes, parts, pl, stem, fd, apply_swaps):
         say("WARN " + w_)
         floor.append(w_)
     # ⚠ A BROKEN HARD `near` IS SAID, NOT LEFT TO A SIDE EFFECT (output_board mN, 2026-11-14):
@@ -671,6 +675,42 @@ def _twist_warns(notes, parts, pl):
     return out
 
 
+def _swap_lines(notes, parts, pl, stem, fd, apply=False):
+    """SWAP lines: the channel swaps on pass-through parts that untwist the most pair hops
+    (place_intent.swap_plan), written to flow/pin_swaps.json. With apply (--apply-swaps, opt-in)
+    they go into this run's <stem>.net and parts.json (the input netlist kept as
+    flow/input.net) -- the netlist's GENERATOR must then carry them, or the next export loses
+    them."""
+    groups = list(notes.get("match") or []) + list(notes.get("diff_pairs") or [])
+    try:
+        n0, n1, sw = pi.swap_plan(parts, pl, groups)
+    except Exception as e:                   # feedback only: never stops the flow
+        return ["SWAP check failed: %s" % e]
+    json.dump(dict(twisted_before=n0, twisted_after=n1, applied=bool(apply and sw),
+                   swaps=[dict(ref=r, pins=[list(x) for x in prs]) for r, prs in sw]),
+              open(os.path.join(fd, "pin_swaps.json"), "w"), indent=1)
+    if not sw:
+        return []
+    nets = {r: {q["num"]: q["net"] for q in parts[r]["pads"]} for r, _ in sw}
+    out = ["SWAP %s: pins %s -- its channels are identical, so swapping the rails between them is free "
+           "in the netlist; twisted pair hops %d -> %d%s"
+           % (r, ", ".join("%s<->%s (%s/%s)" % (a, b, nets[r][a], nets[r][b]) for a, b in prs), n0, n1,
+              "" if apply else " (proposed; --apply-swaps applies it to this run)") for r, prs in sw]
+    if apply:
+        net_path = stem + ".net"
+        keep = os.path.join(fd, "input.net")
+        if not os.path.exists(keep):
+            shutil.copy(net_path, keep)
+        text = pi.apply_swaps(parts, open(net_path, encoding="utf-8").read(), sw)
+        open(net_path, "w", encoding="utf-8").write(text)
+        pj = json.load(open(stem + ".parts.json", encoding="utf-8"))
+        pj["parts"] = parts
+        json.dump(pj, open(stem + ".parts.json", "w", encoding="utf-8"), indent=0)
+        out.append("SWAP APPLIED to this run's %s.net and parts.json (input kept as flow/input.net): CARRY IT "
+                   "INTO THE NETLIST'S GENERATOR, or the next export undoes it" % os.path.basename(stem))
+    return out
+
+
 def _rule_refs(r, parts):
     """The refs a rule names (ref, refs, cap, a, b, members, anchor; a target part)."""
     out = set()
@@ -758,9 +798,12 @@ def main(argv):
                     help="report a stated net width under its power path's need instead of raising it")
     ap.add_argument("--auto-singles", action="store_true",
                     help="also add auto_singles (a test pad `near` its driver pin) -- off by default")
+    ap.add_argument("--apply-swaps", action="store_true",
+                    help="apply the proposed pair channel swaps (SWAP lines) to this run's netlist and parts "
+                         "-- the generator must then carry them")
     a = ap.parse_args(argv)
     return flow(a.dir, os.path.abspath(a.intent), not a.no_auto, a.soft_forbid, a.skip_finish, a.fold_post,
-                a.keep_widths, a.auto_singles)
+                a.keep_widths, a.auto_singles, a.apply_swaps)
 
 
 if __name__ == "__main__":

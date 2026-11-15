@@ -1176,6 +1176,126 @@ def pair_twists(parts, pl, groups):
     return out
 
 
+def _swap_pairs(part, groups):
+    """[(pin, pin)] that swap a pass-through part's rails between its identical channels, or None
+    when the part is not one: <= 10 pads, only the pins of one or two declared pairs besides
+    ground / supply, and every pair's two rails on it equally often (a CMC's windings: FL4 pins
+    1/2 and 3/4; a flow-through clamp's channels). Each rail's pin swaps with the other rail's
+    nearest pin."""
+    pads = part.get("pads", ())
+    if len(pads) > 10:
+        return None
+    nets = {q.get("net") for q in pads if q.get("net")}
+    held = [g for g in groups if len(g) == 2 and g <= nets]
+    rest = nets - set().union(*held) if held else nets
+    if not held or len(held) > 2 or any(not (GROUND_NET.search(n) or SUPPLY.search(n)) for n in rest):
+        return None
+    out = []
+    for g in held:
+        pn, nn = sorted(g)
+        qp = [q for q in pads if q.get("net") == pn]
+        qn = [q for q in pads if q.get("net") == nn]
+        if len(qp) != len(qn):
+            return None
+        free = list(qn)
+        for q in qp:
+            m = min(free, key=lambda r: math.hypot(r["xy"][0] - q["xy"][0], r["xy"][1] - q["xy"][1]))
+            free.remove(m)
+            out.append((q["num"], m["num"]))
+    return out
+
+
+def swap_plan(parts, pl, groups, max_parts=10):
+    """The channel swaps on pass-through parts that leave the fewest twisted pair hops
+    (pair_twists), fewest swaps on a tie. Each swap is free in the netlist (identical channels)
+    but must be carried into the netlist's generator. Returns (twisted before, twisted after,
+    [(ref, [(pin, pin)])])."""
+    import copy
+    gsets = [frozenset(g.get("nets") or ()) for g in groups if len(g.get("nets") or ()) == 2]
+    cand = {}
+    for ref, v in parts.items():
+        if ref in pl:
+            sp = _swap_pairs(v, gsets)
+            if sp:
+                cand[ref] = sp
+    names = sorted(cand)[:max_parts]
+
+    def count(sel):
+        pp = parts
+        if sel:
+            pp = dict(parts)
+            for ref in sel:
+                v = copy.deepcopy(parts[ref])
+                by = {q["num"]: q for q in v["pads"]}
+                for a_, b_ in cand[ref]:
+                    by[a_]["net"], by[b_]["net"] = by[b_]["net"], by[a_]["net"]
+                pp[ref] = v
+        return sum(1 for t in pair_twists(pp, pl, groups) if t[3] == "twisted")
+
+    n0 = count(())
+    best = (n0, 0, ())
+    for k in range(1, len(names) + 1):
+        for sel in __import__("itertools").combinations(names, k):
+            n_ = count(sel)
+            if (n_, k) < best[:2]:
+                best = (n_, k, sel)
+    return n0, best[0], [(r, cand[r]) for r in best[2]]
+
+
+def apply_swaps(parts, net_text, swaps):
+    """Apply swap_plan's swaps to a parts dict (in place) and a KiCad netlist's text (returned):
+    each swapped pin's node moves to the other rail's net."""
+    for ref, prs in swaps:
+        by = {q["num"]: q for q in parts[ref]["pads"]}
+        for a_, b_ in prs:
+            by[a_]["net"], by[b_]["net"] = by[b_]["net"], by[a_]["net"]
+    # the netlist: find each (net ...) block's span and each (node (ref R) (pin P) ...) in it
+    def spans(text, head):
+        out, i = [], 0
+        while True:
+            i = text.find(head, i)
+            if i < 0:
+                return out
+            depth, j = 0, i
+            while True:
+                if text[j] == "(":
+                    depth += 1
+                elif text[j] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            out.append((i, j + 1))
+            i = j + 1
+    moves = {}
+    for ref, prs in swaps:
+        for a_, b_ in prs:
+            moves[(ref, a_)] = (ref, b_)
+            moves[(ref, b_)] = (ref, a_)
+    # where each moved pin's net is now, from the swapped parts (its new net)
+    target = {(ref, q["num"]): q["net"] for ref, _ in swaps for q in parts[ref]["pads"]}
+    nodes = {}                            # (ref, pin) -> node text, removed from its old net
+    text = net_text
+    for (i, j) in reversed(spans(text, "(net")):
+        blk = text[i:j]
+        new = blk
+        for (ni, nj) in reversed(spans(blk, "(node")):
+            nd = blk[ni:nj]
+            m = re.search(r'\(ref "([^"]+)"\)\s*\(pin "([^"]+)"\)', nd)
+            if m and (m.group(1), m.group(2)) in moves:
+                nodes[(m.group(1), m.group(2))] = nd
+                new = new[:ni] + new[nj:]
+        text = text[:i] + new + text[j:]
+    for (ref, pin), nd in nodes.items():
+        net = target[(ref, pin)]
+        m = re.search(r'\(name "%s"\)' % re.escape(net), text)
+        if not m:
+            raise ValueError("apply_swaps: net %s not in the netlist" % net)
+        k = m.end()
+        text = text[:k] + "\n      " + nd + text[k:]
+    return text
+
+
 def unregioned_sensitive(parts, rules):
     """Report lines: a sensitive IC or crystal left out of every region while a switcher
     feeding it is held in one (motor_ctrl trial gap 8, 2026-11-11).
