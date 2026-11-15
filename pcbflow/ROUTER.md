@@ -285,6 +285,68 @@ over several jitters (`placescore --spread`) rather than one route. If this show
 a large pin row (an H743 or CM5 escape), making `_rounds` subset-safe and retrying (3) is
 the next step.
 
+## Design note: a declared pair negotiated as ONE unit (proposed 2026-11-14, NOT BUILT)
+
+**The problem it removes.** Optical v101 (owner trace, `who.py`): from round 8 USB_DP
+shared space with USB_DM and nothing else, HUB_PHY_DP with HUB_PHY_DM likewise; rounds 11-19
+ran with pf 55 -> 2361 until the 8-round no-gain stop, and the priority repair then cleared
+the pair in 1.4 s by laying one rail and the other round it. Both rails pay the same price
+for the same cells, so each moves and they meet again: negotiation cannot break a
+symmetric conflict, an order can. `MATE_STOP` (opt-in) is the stop-gap: it ends the main
+negotiation once every sharing net shares only with its mate and hands over to the repairs.
+
+**The fix.** The pair finish already lays a declared pair as one (`coupled.py`: the
+centreline as a temporary net as wide as the pair, then each rail in a lane at half the
+spacing either side, the second keeping the first as a wall). Use the same lay INSIDE the
+negotiation, so the two rails never compete for cells at all.
+
+- **Where it plugs in.** `_rounds`' per-net loop: for a declared pair's head net (`mate`
+  set, `partner is None`, `_pair_spec` declared), call a `_route_pair_unit(a, pf)` in
+  place of `_route_net(a)` then `_route_net(b)`, and skip `b` when the order reaches it. It
+  searches the centreline at the round's pf / history (so the pair is priced against
+  everyone else as one wide net), lays both lanes, and returns both rails' paths. The
+  per-net sharing loop after the round is unchanged: rails share with OTHER nets only,
+  and history lands on the cells they share.
+- **Kept cheap in the rounds.** The finish tries `COUPLE_ENDS` (3) pin-pair choices x
+  `MID_SLACKS` (3): up to 9 centreline searches. In the rounds: one end choice (the last
+  round's winner, cached on the net; the best-ranked on round 1) and one slack (0.1). The
+  full exploration stays in the finish.
+- **Fallback.** A unit lay that fails (no centreline, or a lane cannot reach a land)
+  falls back to the current two-net route for that round. That keeps today's behaviour as
+  the floor, with `MATE_STOP` still catching that case.
+- **What it replaces.** `MATE_STOP`, which no longer has anything to catch for declared
+  pairs. The priority repair's partner orders (`grp`, `grp[::-1]`) for declared pairs,
+  where the lane wall IS the order. Most of the finish's coupled re-lay, which becomes a
+  check that re-lays only a faulted or apart pair rather than the default path. Also the
+  partner band in `_route_net` (`negotiate.py` ~1021) for declared pairs; undeclared mates
+  keep it.
+
+**Measure first, before building.** Where are the 11-15 cells the mates share in rounds
+11-19: at the fine-pitch lands (U10 / J1, 0.5 mm pitch, where the two pins sit closer than
+the band's spacing and the rails MUST neck) or mid-run? If they are at the lands, the
+symmetric conflict is a land-exit problem: the cheaper fix is that mate-vs-mate overlap
+within `COUPLE_END_MM` of their own lands, where both run necked, is not counted as
+sharing. The unit lay is the fix only if the overlap is along the run. (`who.py` +
+the cells' distance to each rail's lands answers it; one route.)
+
+**Risks.**
+1. CPU per round: a centreline search plus two lane searches per pair, against two plain
+   searches. The centreline is wider, so its window is tighter. Judge by the A/B, not by
+   argument.
+2. Fine-pitch ends: the centreline starts BETWEEN the lands. Where the escape stubs
+   (`ESC_*`) or a neighbour's via block that midpoint, the unit fails every round and the
+   fallback carries it; count fallbacks in the A/B.
+3. Layer relax (`RELAX_AFTER`): today each rail relaxes on its own. As a unit the
+   centreline relaxes, and both rails follow it.
+4. Rescore / delta (`rescore.delta_run`): a pair must be kept or re-routed whole. That
+   already holds in practice (a moved land changes both rails' pieces) but should be
+   asserted.
+5. Plane joins and `keep_paths` are untouched (pairs are never plane nets).
+
+**Gate.** The 12 optical variants plus output_board mL2: open, pair faults, uncoupled mm
+(the key ranks it, and v101's `MATE_STOP` run already lost 2.6 mm on HUB_PHY) and CPU,
+each against `MATE_STOP` and against neither.
+
 ## Known traps
 
 - **A pour re-join that walls the board (output_board mL2, 2026-11-14).** Once
