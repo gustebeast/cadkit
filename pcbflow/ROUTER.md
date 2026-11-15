@@ -400,6 +400,24 @@ every declared pair. It must flag USBB and FLASH and NOT USBA / MCU / GADGET, wh
 displacements do win, or lose to congestion. If it flags none, the USBB / FLASH losses are
 congestion after all and this note is wrong; say so here.
 
+**MEASURED 2026-11-14: THE NOTE IS WRONG AS STATED; not built.** The handedness test on
+rob_d1 (each pad's own long axis for its normal, both pins of the pair agreeing) flags
+USBA (FL3 -> U17), USBB (FL4 -> U17 and FL4 -> J2), MCU (J202 -> U1) and FLASH (all three
+hops) as twisted, and only GADGET as straight. USBA and MCU are twisted too, yet their
+displacements WIN, and in rob_close's final board neither left its layers (only USBB and
+FLASH did). The premise fails because the handedness is fixed only for a COUPLED ribbon,
+and the finish's "to the rules" is layers, vias and skew, not coupling. In a plane two
+rails can always untwist if one goes round the end of a land row or round a part, so a
+twisted hop can be laid to the rules uncoupled, paying in uncoupled mm. A twist is
+therefore a coupling cost, not "routing cannot", and it does not separate USBB / FLASH's
+losses from USBA / MCU's wins. What does separate them is still open: candidates are
+whether the untwisting detour has room (USBB has two twisted hops in a row through FL4;
+FLASH three, through the two U209 / U210 switches 4 mm apart), and whether a corner pin
+lets the rail enter its land from the side (U17's USBA pins are 1 / 2, at the row end).
+The twist IS worth reporting as placement feedback (a turned part or a swapped pin order
+saves the uncoupled detour), and `congestion.pair_dives`' post-hoc label should come from
+this test rather than from where a rail dived.
+
 **Risks.**
 1. The outward normal for a pin on a corner or on a BGA / centre pad is ambiguous; such a
    hop is "unknown" and keeps today's path.
