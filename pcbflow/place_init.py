@@ -1466,12 +1466,23 @@ def _local(G, parts, pl, refs, rots, inreg, wnet, rules=(), notes=None, sats=Non
     def total():
         return cost(scope)
 
+    # ...and a satellite's OWN rules count the same way (output_board mN replay, 2026-11-14):
+    # C246, seated at U212.6, moved itself 15.5 mm off the pin -- a pad in another net's pour
+    # corridor costs RULE_W x POUR_W = 250, its weight-0.5 rule only 10 x 0.5 x 15.5 = 78, and
+    # nothing ranked the breach first for a satellite as it is for an anchor. A move may not
+    # take a part out of its own rule any more than it may strand an anchor's satellite.
+    mine_ = {}
+    for anc_, rs_ in (sats or {}).items():
+        for c_, r_ in rs_:
+            mine_.setdefault(c_, []).append((c_, r_))
+
     def stranded(ref):
-        """How many of ref's satellites sit outside their rule's radius: a turn or move is
-        judged on this FIRST, then on cost (see the satellite note in the pass)."""
+        """How many of ref's satellites -- and of ref's own satellite rules -- sit outside
+        their rule's radius: a turn or move is judged on this FIRST, then on cost (see the
+        satellite note in the pass)."""
         n = 0
         P = pi.Placed(parts, pl)
-        for c, r in (sats or {}).get(ref, ()):
+        for c, r in list((sats or {}).get(ref, ())) + mine_.get(ref, []):
             if c not in pl:
                 continue
             try:
