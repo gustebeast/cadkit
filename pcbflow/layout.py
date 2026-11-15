@@ -2350,6 +2350,8 @@ def _move_plane_joins(board, vias, ends, poured, clr_mm=0.2, hole_mm=0.25):
         L_stub, w_stub = st[0]
         others = [t for t in board.GetTracks() if t.GetNetCode() != nc]
         pads = [q for q in board.GetPads() if q.GetNetCode() != nc]
+        own_smd = [q for q in board.GetPads() if q.GetNetCode() == nc
+                   and q.GetAttribute() == pcbnew.PAD_ATTRIB_SMD]
         holes = ([(t.GetPosition(), t.GetDrillValue()) for t in board.GetTracks()
                   if isinstance(t, pcbnew.PCB_VIA) and t is not v]
                  + [(q.GetPosition(), q.GetDrillSize().x) for q in board.GetPads()
@@ -2397,6 +2399,12 @@ def _move_plane_joins(board, vias, ends, poured, clr_mm=0.2, hole_mm=0.25):
                         return False
             for pd in pads:
                 if pd.HitTest(q, int(r + F(clr_mm))):
+                    return False
+            # ...nor into a soldered land of its OWN net: an open via in an SMD pad wicks
+            # the joint (connector_board replay: J1.5's via moved 0.4 mm onto J1.5 itself,
+            # quality A12 / A14 hard)
+            for pd in own_smd:
+                if pd.HitTest(q, int(r + F(0.05))):
                     return False
             return True
 
