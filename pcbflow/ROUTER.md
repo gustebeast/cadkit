@@ -414,9 +414,12 @@ losses from USBA / MCU's wins. What does separate them is still open: candidates
 whether the untwisting detour has room (USBB has two twisted hops in a row through FL4;
 FLASH three, through the two U209 / U210 switches 4 mm apart), and whether a corner pin
 lets the rail enter its land from the side (U17's USBA pins are 1 / 2, at the row end).
-The twist IS worth reporting as placement feedback (a turned part or a swapped pin order
-saves the uncoupled detour), and `congestion.pair_dives`' post-hoc label should come from
-this test rather than from where a rail dived.
+The twist IS worth reporting as placement feedback, and since 2026-11-14 it is: place_flow's
+report prints a TWIST line per twisted hop (`place_intent.pair_twists`). No rotation fixes a
+twist (a turn keeps orientation, so the normal and the rail order turn together); a mirror
+does, and so does swapping the rails between a pass-through part's identical channels (a
+CMC's windings, a clamp's), or a polarity swap at an IC. `congestion.pair_dives`' post-hoc
+label should come from this test rather than from where a rail dived.
 
 **Risks.**
 1. The outward normal for a pin on a corner or on a BGA / centre pad is ambiguous; such a

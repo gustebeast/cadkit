@@ -1090,6 +1090,92 @@ def auto_floorplan(parts, sensitive=SENSITIVE, noisy=NOISY_EDGE, xtal=XTAL_NET, 
     return rules
 
 
+# ⚠ A PAIR'S PIN ORDER CAN TWIST IT (output_board rob_d1, 2026-11-14). Two rails running side by
+# side keep which one is on the left, seen along the run; at each land that order is fixed by the
+# pins: the part side they sit on (outward normal n) and which rail is which (d = P - N). Leaving
+# end A, s = sign(n_A x d_A); arriving at B, s = sign(-n_B x d_B). Unequal = a TWISTED hop: the
+# pair cannot run coupled on one layer, so it either changes layer or one rail detours round a
+# land, paying uncoupled mm (USBA / MCU on rob_d1 met the rules that way; USBB / FLASH did not).
+# Placement feedback, not a routing rule: NO rotation changes it (a turn keeps orientation, so
+# n and d turn together at both ends of any part); a mirror does (one end on the other side),
+# and so does re-binding which rail goes to which pin -- free on a pass-through part whose
+# channels are identical (a CMC's windings, a clamp's or a USB mux's channels: optical's
+# "turn U10 by 180" fixed it because turning a symmetric clamp IS a channel swap), or a
+# polarity swap where the IC has one.
+def pair_twists(parts, pl, groups):
+    """[(group name, ref A, ref B, "twisted" | "straight" | "unknown: why")] for every same-layer
+    two-net pair hop: a hop runs between two placed parts that carry both rails."""
+    P = Placed(parts, pl)
+    out = []
+
+    def normal(ref, q, c):
+        sx, sy = q["size"]
+        if abs(sx - sy) < 0.1 * max(sx, sy):
+            return None                              # a square pad: no long axis
+        ax = np.asarray([1.0, 0.0] if sx > sy else [0.0, 1.0])
+        if q.get("rot"):
+            ax = _rot([ax], float(q["rot"]))[0]
+        o = P.world(ref, [[0.0, 0.0]])[0]
+        u = P.world(ref, [ax])[0] - o
+        u = u / max(np.hypot(*u), 1e-9)
+        xy = P.pad(ref, q["num"])
+        return u if np.dot(u, xy - c) >= 0 else -u
+
+    def end(ref, qp, qn):
+        cy = np.asarray(P.crtyd(ref), float)
+        c = (cy.min(axis=0) + cy.max(axis=0)) / 2.0
+        a_, b_ = normal(ref, qp, c), normal(ref, qn, c)
+        if a_ is None or b_ is None:
+            return None, "a square pad on %s" % ref
+        if np.dot(a_, b_) < 0.9:
+            return None, "%s's two pins face different ways" % ref
+        return (a_ + b_) / 2.0, ""
+
+    seen = set()
+    for g in groups:
+        nets = g.get("nets") or []
+        if len(nets) != 2 or not g.get("same_layer", True) or frozenset(nets) in seen:
+            continue
+        seen.add(frozenset(nets))
+        pn, nn = nets
+        on = {}
+        for ref, v in parts.items():
+            if ref not in pl:
+                continue
+            qp = [q for q in v["pads"] if q.get("net") == pn]
+            qn = [q for q in v["pads"] if q.get("net") == nn]
+            if qp and qn:
+                on[ref] = [(a, b) for a in qp for b in qn]
+        refs = sorted(on)
+        mid = {r: np.mean([(P.pad(r, a["num"]) + P.pad(r, b["num"])) / 2.0 for a, b in on[r]], axis=0) for r in refs}
+        # the hops: the minimum spanning tree over the parts (a chain through a pass-through
+        # part, not every pair of parts on the net)
+        hops, inn = [], refs[:1]
+        while refs and len(inn) < len(refs):
+            ra, rb = min(((a, b) for a in inn for b in refs if b not in inn),
+                         key=lambda ab: float(np.hypot(*(mid[ab[0]] - mid[ab[1]]))))
+            hops.append((ra, rb))
+            inn.append(rb)
+        for ra, rb in hops:
+            if True:
+                def pick(r, other):          # the pin pair nearest the other end, then the closest-spaced
+                    return min(on[r], key=lambda ab: (
+                        round(float(np.hypot(*((P.pad(r, ab[0]["num"]) + P.pad(r, ab[1]["num"])) / 2.0 - mid[other]))), 1),
+                        float(np.hypot(*(P.pad(r, ab[0]["num"]) - P.pad(r, ab[1]["num"]))))))
+                (qa, qa2), (qb, qb2) = pick(ra, rb), pick(rb, ra)
+                na, wa = end(ra, qa, qa2)
+                nb, wb = end(rb, qb, qb2)
+                if na is None or nb is None:
+                    out.append((g.get("name") or pn, ra, rb, "unknown: " + (wa or wb)))
+                    continue
+                da = P.pad(ra, qa["num"]) - P.pad(ra, qa2["num"])
+                db = P.pad(rb, qb["num"]) - P.pad(rb, qb2["num"])
+                sa = np.sign(na[0] * da[1] - na[1] * da[0])
+                sb = np.sign(-nb[0] * db[1] + nb[1] * db[0])
+                out.append((g.get("name") or pn, ra, rb, "twisted" if sa != sb else "straight"))
+    return out
+
+
 def unregioned_sensitive(parts, rules):
     """Report lines: a sensitive IC or crystal left out of every region while a switcher
     feeding it is held in one (motor_ctrl trial gap 8, 2026-11-11).

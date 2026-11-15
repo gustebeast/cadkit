@@ -477,6 +477,9 @@ def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, k
     for w_ in _chain_warns(rules, parts, pl):
         say("WARN " + w_)
         floor.append(w_)
+    for w_ in _twist_warns(notes, parts, pl):
+        say("WARN " + w_)
+        floor.append(w_)
     # ⚠ A BROKEN HARD `near` IS SAID, NOT LEFT TO A SIDE EFFECT (output_board mN, 2026-11-14):
     # "U17 within 30 of FL3" ended 39.6 mm and the report showed only a CHAIN warning about
     # it; the board went on to a 30-minute route with its USB pairs as long as before.
@@ -629,6 +632,42 @@ def _chain_warns(rules, parts, pl):
                     out.append("CHAIN %s (band %s) -> %s (near %s, %.0f mm) -> %s.%s %s: %.1f mm -- the band holds the "
                                "chain's IC end far away; is %s's band mechanical?"
                                % (x, band[x], y, x, float(r_.get("max_mm", 0)), z, num, nm, d, x))
+    return out
+
+
+def _twist_warns(notes, parts, pl):
+    """TWIST lines: a declared pair whose rails swap sides between two lands
+    (place_intent.pair_twists). Placement feedback: a coupled pair cannot run that hop on one
+    layer, so it pays a layer change or uncoupled mm round a land."""
+    groups = list(notes.get("match") or []) + list(notes.get("diff_pairs") or [])
+    try:
+        tw = pi.pair_twists(parts, pl, groups)
+    except Exception as e:                   # feedback only: never stops the flow
+        return ["TWIST check failed: %s" % e]
+    # a part that passes a pair through, whose rails can be swapped between its channels: small (<= 10
+    # pads) and either two pins per rail (a flow-through clamp, optical U10) or both rails of a
+    # second declared pair (a CMC, FL3: USBA on one side, USBA_J on the other). Not a connector
+    # or IC that merely carries several pairs (J202).
+    pairs = [set(g.get("nets") or ()) for g in groups if len(g.get("nets") or ()) == 2]
+    def thru(ref):
+        pads_ = parts.get(ref, {}).get("pads", ())
+        if len(pads_) > 10:
+            return False
+        nets_ = collections.Counter(q.get("net") for q in pads_ if q.get("net"))
+        held = [pr for pr in pairs if pr <= set(nets_)]
+        return any(all(nets_[n_] >= 2 for n_ in pr) for pr in held) or len({frozenset(pr) for pr in held}) >= 2
+    out = []
+    for name, a, b, st in tw:
+        if st != "twisted":
+            continue
+        t = sorted(r for r in (a, b) if thru(r))
+        out.append("TWIST %s %s -> %s: the rails swap sides between these lands, so the pair cannot run coupled "
+                   "on one layer here (it pays a layer change or uncoupled mm round a land). Fix: %sa polarity / "
+                   "pin swap at %s or %s if the part allows it, or one end mirrored to the other side. Turning a "
+                   "part never fixes it (a rotation keeps the rails' order)."
+                   % (name, a, b, ("swap the two rails between %s's channels (it passes the pair through; "
+                                   "free if its channels are identical, as a CMC's windings or a clamp's are), "
+                                   % "/".join(t)) if t else "", a, b))
     return out
 
 
