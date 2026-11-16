@@ -95,7 +95,9 @@ fn feat_val(f: Feat, q: vec3f) -> f32 {
   let R = f.a.x; let w = f.a.y; let p = f.a.z; let z0 = f.a.w; let H = f.b.x; let hd = f.b.y;
   let A = TAU * H / p;
   let ph = fmod(hd * phi, TAU);
-  let k = floor((q.z - z0) / p - ph / TAU);
+  // the two turns about q's height at q's angle -- kept to the turns the wire has there (past its
+  // ends both would miss, and the end point alone puts the last turn much too far)
+  let k = clamp(floor((q.z - z0) / p - ph / TAU), 0.0, max(floor((A - ph) / TAU) - 1.0, 0.0));
   var best = 1e9;
   for (var j = 0; j < 2; j++) {
     let a = ph + TAU * (k + f32(j));
@@ -144,7 +146,7 @@ fn feat_hit(fi: u32, oo: vec3f, od: vec3f, wo: vec3f, wd: vec3f, tmin: f32, tmax
     t0 = max(t0, min(ta, tb)); t1 = min(t1, max(ta, tb));
   }
   if (t0 >= t1) { return -1.0; }
-  let k = select(1.0, 0.9, f.o.w > 0.5);
+  let k = select(1.0, 0.8, f.o.w > 0.5);
   var t = t0;
   var tp = t0;
   var vp = 0.0;
