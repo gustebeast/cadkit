@@ -140,24 +140,45 @@ fn feat_val(f: Feat, q: vec3f) -> f32 {
     let g = select(r - rho, rho - r, f.b.z > 0.5);
     return g / f.b.w;
   }
-  // coil: the wire (radius w) round (R cos(h a), R sin(h a), z0 + p a / 2 pi), a in 0 .. 2 pi H / p
+  // coil: the wire (radius w) round (R cos(h a), R sin(h a), z0 + p a / 2 pi), a in 0 .. 2 pi H / p,
+  // each end round, or cut on its plane (c, d with w = 1: the mitre with the string's next piece)
+  return coil_tube(f, q, true);
+}
+
+// a coil's centre line at a (its frame)
+fn coil_at(f: Feat, a: f32) -> vec3f {
+  return vec3f(f.a.x * cos(f.b.y * a), f.a.x * sin(f.b.y * a), f.a.w + f.a.z * a / TAU);
+}
+
+// a coil's tube, its ends round -- or, at an end cut on a plane, the wire carried on a little past
+// it (a mitre reaches past the end on its outside) and cut there (`cut`): the plane cuts only the
+// wire near that end (a half-space through the end would take every turn on its side)
+fn coil_tube(f: Feat, q: vec3f, cut: bool) -> f32 {
   let R = f.a.x; let w = f.a.y; let p = f.a.z; let z0 = f.a.w; let H = f.b.x; let hd = f.b.y;
+  let rho = length(q.xy);
   let A = TAU * H / p;
-  let ph = fmod(hd * phi, TAU);
-  // the two turns about q's height at q's angle -- kept to the turns the wire has there (past its
-  // ends both would miss, and the end point alone puts the last turn much too far)
+  let ext = 1.5 * w / R;
+  let lo = select(0.0, -ext, f.c.w > 0.5);
+  let hi = select(A, A + ext, f.d.w > 0.5);
+  let ph = fmod(hd * atan2(q.y, q.x), TAU);
+  // the turns about q's height at q's angle -- kept to the turns the wire has there (past its
+  // ends they would miss, and the end point alone puts the last turn much too far), and one either
+  // side for a cut end's carry
   let k = clamp(floor((q.z - z0) / p - ph / TAU), 0.0, max(floor((A - ph) / TAU) - 1.0, 0.0));
-  var best = 1e9;
-  for (var j = 0; j < 2; j++) {
+  var v = -1e9;
+  for (var j = -1; j < 3; j++) {
     let a = ph + TAU * (k + f32(j));
-    if (a >= 0.0 && a <= A) {
+    if (a >= lo && a <= hi) {
       let dz = q.z - (z0 + p * a / TAU);
-      best = min(best, sqrt((rho - R) * (rho - R) + dz * dz * f.b.z * f.b.z));
+      var u = w - sqrt((rho - R) * (rho - R) + dz * dz * f.b.z * f.b.z);
+      if (cut && f.c.w > 0.5 && a < 2.0 * ext) { u = min(u, cap_plane(q, coil_at(f, 0.0), f.c.xyz, w)); }
+      if (cut && f.d.w > 0.5 && a > A - 2.0 * ext) { u = min(u, cap_plane(q, coil_at(f, A), f.d.xyz, w)); }
+      v = max(v, u);
     }
   }
-  best = min(best, length(q - vec3f(R, 0.0, z0)));
-  best = min(best, length(q - vec3f(R * cos(hd * A), R * sin(hd * A), z0 + H)));
-  return w - best;
+  if (f.c.w < 0.5) { v = max(v, w - length(q - coil_at(f, 0.0))); }
+  if (f.d.w < 0.5) { v = max(v, w - length(q - coil_at(f, A))); }
+  return v;
 }
 
 // is the local point inside the feature's extent (a thread is clipped to 0 .. L; its ends are the
@@ -224,7 +245,7 @@ fn feat_hit(fi: u32, oo: vec3f, od: vec3f, wo: vec3f, wd: vec3f, tmin: f32, tmax
   if (f.o.w > 1.5 && f.o.w < 2.5) { return run_hit(f, qo, qd, wo, wd, tmin, tmax, clip); }
   var rb: f32; var lo: f32; var hi: f32;
   if (f.o.w < 0.5) { rb = f.a.x * 1.002 + 1e-3; lo = 0.0; hi = f.a.w; }
-  else if (f.o.w < 1.5) { rb = f.a.x + f.a.y * 1.01 + 1e-3; lo = f.a.w - f.a.y * 1.01; hi = f.a.w + f.b.x + f.a.y * 1.01; }
+  else if (f.o.w < 1.5) { rb = f.a.x + f.a.y * 1.01 + 1e-3; lo = f.a.w - f.a.y * 1.6; hi = f.a.w + f.b.x + f.a.y * 1.6; }
   else if (f.o.w < 2.5) { rb = f.a.x * 1.01 + 1e-3; lo = -f.a.x * 1.01; hi = f.a.y + f.a.x * 1.01; }
   else { rb = f.a.y + f.a.x * 1.01 + 1e-3; lo = -f.a.x * 1.01; hi = f.a.x * 1.01; }
   // the bounding cylinder and the slab
@@ -300,6 +321,13 @@ fn feat_normal(fi: u32, op: vec3f) -> vec3f {
     return normalize(M * (q - c));
   }
   let e = 1e-3;
+  if (f.o.w > 0.5) {
+    // a coil: its tube's, without the cut ends' planes (as a wire's above: no tick at a joint)
+    let gx = coil_tube(f, q + vec3f(e, 0.0, 0.0), false) - coil_tube(f, q - vec3f(e, 0.0, 0.0), false);
+    let gy = coil_tube(f, q + vec3f(0.0, e, 0.0), false) - coil_tube(f, q - vec3f(0.0, e, 0.0), false);
+    let gz = coil_tube(f, q + vec3f(0.0, 0.0, e), false) - coil_tube(f, q - vec3f(0.0, 0.0, e), false);
+    return normalize(M * -vec3f(gx, gy, gz));
+  }
   let gx = feat_val(f, q + vec3f(e, 0.0, 0.0)) - feat_val(f, q - vec3f(e, 0.0, 0.0));
   let gy = feat_val(f, q + vec3f(0.0, e, 0.0)) - feat_val(f, q - vec3f(0.0, e, 0.0));
   let gz = feat_val(f, q + vec3f(0.0, 0.0, e)) - feat_val(f, q - vec3f(0.0, 0.0, e));

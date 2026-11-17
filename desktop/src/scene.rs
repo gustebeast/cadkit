@@ -111,7 +111,8 @@ fn feats_of(node: &Value, place: Option<glam::Mat4>) -> Vec<(Feat, [f32; 6], (us
                 let ca = std::f32::consts::TAU * r / ((std::f32::consts::TAU * r).powi(2) + p * p).sqrt();
                 let feat = Feat { o: [o.x, o.y, o.z, 1.0], z: [z.x, z.y, z.z, 0.0], x: [x.x, x.y, x.z, 0.0],
                                   a: [r, w, p, z0], b: [h, hand, ca, 0.0], c: [0.0; 4], d: [0.0; 4] };
-                out.push((feat, cyl(r + w * 1.01 + 1e-3, z0 - w * 1.01 - 1e-3, z0 + h + w * 1.01 + 1e-3), tri));
+                // (1.6 w past each end: a cut end's carry, see joints below)
+                out.push((feat, cyl(r + w * 1.01 + 1e-3, z0 - w * 1.6 - 1e-3, z0 + h + w * 1.6 + 1e-3), tri));
             }
             // a straight run of wire (a capsule): along z from 0 to L, radius w
             Some("s") => {
@@ -133,7 +134,7 @@ fn feats_of(node: &Value, place: Option<glam::Mat4>) -> Vec<(Feat, [f32; 6], (us
             _ => {}
         }
     }
-    // A WIRE'S JOINTS. A run or an arc ends round (b.x at its start, b.z at its end: 1). Where it
+    // A WIRE'S JOINTS. A run, an arc or a coil ends round (b.x at its start, b.z at its end: 1). Where it
     // goes on into the next piece at less than 45 deg the two are MITRED instead: each cut on the
     // plane halfway between their directions, which meets with no seam at any angle. (Round ends
     // bulged out of a smooth bend; flat ends square to each piece left a crease at a shallow kink:
@@ -145,6 +146,13 @@ fn feats_of(node: &Value, place: Option<glam::Mat4>) -> Vec<(Feat, [f32; 6], (us
         } else if f.o[3] == 3.0 {
             let (y, r, a) = (z.cross(x), f.a[1], f.a[2]);
             Some(((o + x * r, y), (o + (x * a.cos() + y * a.sin()) * r, y * a.cos() - x * a.sin())))
+        } else if f.o[3] == 1.0 {
+            // a coil (a string's wrap): (R cos(h a), R sin(h a), z0 + p a / 2 pi), a to 2 pi H / p
+            let (y, r, p, z0, hd) = (z.cross(x), f.a[0], f.a[2], f.a[3], f.b[1]);
+            let at = |a: f32| o + (x * (hd * a).cos() + y * (hd * a).sin()) * r + z * (z0 + p * a / std::f32::consts::TAU);
+            let tan = |a: f32| (y * (hd * a).cos() - x * (hd * a).sin()) * (r * hd) + z * (p / std::f32::consts::TAU);
+            let a1 = std::f32::consts::TAU * f.b[0] / p;
+            Some(((at(0.0), tan(0.0)), (at(a1), tan(a1))))
         } else {
             None
         }
@@ -158,10 +166,13 @@ fn feats_of(node: &Value, place: Option<glam::Mat4>) -> Vec<(Feat, [f32; 6], (us
                     let (z, x) = (glam::Vec3::from_slice(&f.z[..3]), glam::Vec3::from_slice(&f.x[..3]));
                     [v.dot(x), v.dot(z.cross(x)), v.dot(z), 0.0]
                 };
-                out[k - 1].0.b[2] = 0.0;
+                // (a run's or arc's round end is flagged off in b; a coil's cut end is its plane's w = 1)
+                let coil = |f: &Feat| f.o[3] == 1.0;
+                let (cp, cn) = (coil(&out[k - 1].0), coil(&out[k].0));
                 out[k - 1].0.d = local(&out[k - 1].0, n);
-                out[k].0.b[0] = 0.0;
+                if cp { out[k - 1].0.d[3] = 1.0; } else { out[k - 1].0.b[2] = 0.0; }
                 out[k].0.c = local(&out[k].0, -n);
+                if cn { out[k].0.c[3] = 1.0; } else { out[k].0.b[0] = 0.0; }
             }
         }
     }
