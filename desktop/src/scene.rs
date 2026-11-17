@@ -35,6 +35,10 @@ pub struct Feat {
     pub x: [f32; 4],
     pub a: [f32; 4],
     pub b: [f32; 4],
+    /// a wire's (run, arc) end planes, in its own frame (x, z cross x, z): the way OUT of the wire at
+    /// its start (c) and at its end (d). Square to it alone; at a joint, the mitre between the two
+    pub c: [f32; 4],
+    pub d: [f32; 4],
 }
 
 pub const FLAG_VCOL: u32 = 1;
@@ -98,7 +102,7 @@ fn feats_of(node: &Value, place: Option<glam::Mat4>) -> Vec<(Feat, [f32; 6], (us
                 let k = (rc - rr) / fl;
                 let steep = (1.0 + k * k * (1.0 + (p / (std::f32::consts::TAU * rr.max(0.05))).powi(2))).sqrt();
                 let feat = Feat { o: [o.x, o.y, o.z, 0.0], z: [z.x, z.y, z.z, 0.0], x: [x.x, x.y, x.z, 0.0],
-                                  a: [rc, rr, p, l], b: [fl, hand, num(f, "in"), steep] };
+                                  a: [rc, rr, p, l], b: [fl, hand, num(f, "in"), steep], c: [0.0; 4], d: [0.0; 4] };
                 out.push((feat, cyl(rc * 1.002 + 1e-3, -1e-3, l + 1e-3), tri));
             }
             Some("c") => {
@@ -106,7 +110,7 @@ fn feats_of(node: &Value, place: Option<glam::Mat4>) -> Vec<(Feat, [f32; 6], (us
                 if !(w > 0.0 && p > 0.0 && h > 0.0) { continue; }
                 let ca = std::f32::consts::TAU * r / ((std::f32::consts::TAU * r).powi(2) + p * p).sqrt();
                 let feat = Feat { o: [o.x, o.y, o.z, 1.0], z: [z.x, z.y, z.z, 0.0], x: [x.x, x.y, x.z, 0.0],
-                                  a: [r, w, p, z0], b: [h, hand, ca, 0.0] };
+                                  a: [r, w, p, z0], b: [h, hand, ca, 0.0], c: [0.0; 4], d: [0.0; 4] };
                 out.push((feat, cyl(r + w * 1.01 + 1e-3, z0 - w * 1.01 - 1e-3, z0 + h + w * 1.01 + 1e-3), tri));
             }
             // a straight run of wire (a capsule): along z from 0 to L, radius w
@@ -114,7 +118,7 @@ fn feats_of(node: &Value, place: Option<glam::Mat4>) -> Vec<(Feat, [f32; 6], (us
                 let (l, w) = (num(f, "L"), num(f, "w"));
                 if !(w > 0.0 && l > 0.0) { continue; }
                 let feat = Feat { o: [o.x, o.y, o.z, 2.0], z: [z.x, z.y, z.z, 0.0], x: [x.x, x.y, x.z, 0.0],
-                                  a: [w, l, 0.0, 0.0], b: [1.0, hand, 1.0, 0.0] };
+                                  a: [w, l, 0.0, 0.0], b: [1.0, hand, 1.0, 0.0], c: [0.0, 0.0, -1.0, 0.0], d: [0.0, 0.0, 1.0, 0.0] };
                 out.push((feat, cyl(w * 1.01 + 1e-3, -w * 1.01 - 1e-3, l + w * 1.01 + 1e-3), tri));
             }
             // wire round an arc (part of a torus): radius R about z, from x through A degrees
@@ -122,15 +126,18 @@ fn feats_of(node: &Value, place: Option<glam::Mat4>) -> Vec<(Feat, [f32; 6], (us
                 let (r, w, a) = (num(f, "R"), num(f, "w"), num(f, "A").to_radians());
                 if !(w > 0.0 && r > 0.0 && a > 0.0) { continue; }
                 let feat = Feat { o: [o.x, o.y, o.z, 3.0], z: [z.x, z.y, z.z, 0.0], x: [x.x, x.y, x.z, 0.0],
-                                  a: [w, r, a, 0.0], b: [1.0, hand, 1.0, 0.0] };
+                                  a: [w, r, a, 0.0], b: [1.0, hand, 1.0, 0.0],
+                                  c: [0.0, -1.0, 0.0, 0.0], d: [-a.sin(), a.cos(), 0.0, 0.0] };
                 out.push((feat, cyl(r + w * 1.01 + 1e-3, -w * 1.01 - 1e-3, w * 1.01 + 1e-3), tri));
             }
             _ => {}
         }
     }
-    // A WIRE'S JOINTS. A run or an arc ends round (b.x at its start, b.z at its end: 1), which
-    // fills the corner where a path kinks. Where it goes on SMOOTHLY into the next piece the ends
-    // are flat, or a round end bulges out of the bend's outside -- a ridge at every such joint.
+    // A WIRE'S JOINTS. A run or an arc ends round (b.x at its start, b.z at its end: 1). Where it
+    // goes on into the next piece at less than 45 deg the two are MITRED instead: each cut on the
+    // plane halfway between their directions, which meets with no seam at any angle. (Round ends
+    // bulged out of a smooth bend; flat ends square to each piece left a crease at a shallow kink:
+    // the speaking length meets the bridge bearing ~1 deg off its wrap, user 2026-11-16.)
     let ends = |f: &Feat| -> Option<((glam::Vec3, glam::Vec3), (glam::Vec3, glam::Vec3))> {
         let (o, z, x) = (glam::Vec3::from_slice(&f.o[..3]), glam::Vec3::from_slice(&f.z[..3]), glam::Vec3::from_slice(&f.x[..3]));
         if f.o[3] == 2.0 {
@@ -144,9 +151,17 @@ fn feats_of(node: &Value, place: Option<glam::Mat4>) -> Vec<(Feat, [f32; 6], (us
     };
     for k in 1..out.len() {
         if let (Some((_, (pe, te))), Some(((ps, ts), _))) = (ends(&out[k - 1].0), ends(&out[k].0)) {
-            if pe.distance(ps) < 1e-3 * out[k].0.a[0].max(1e-3) + 1e-5 && te.normalize_or_zero().dot(ts.normalize_or_zero()) > 0.9998 {
+            let (te, ts) = (te.normalize_or_zero(), ts.normalize_or_zero());
+            if pe.distance(ps) < 1e-3 * out[k].0.a[0].max(1e-3) + 1e-5 && te.dot(ts) > std::f32::consts::FRAC_1_SQRT_2 {
+                let n = (te + ts).normalize_or_zero();
+                let local = |f: &Feat, v: glam::Vec3| {
+                    let (z, x) = (glam::Vec3::from_slice(&f.z[..3]), glam::Vec3::from_slice(&f.x[..3]));
+                    [v.dot(x), v.dot(z.cross(x)), v.dot(z), 0.0]
+                };
                 out[k - 1].0.b[2] = 0.0;
+                out[k - 1].0.d = local(&out[k - 1].0, n);
                 out[k].0.b[0] = 0.0;
+                out[k].0.c = local(&out[k].0, -n);
             }
         }
     }
