@@ -65,6 +65,13 @@ LANE_PITCH, LANE_LEN, LANE_CLR, LANE_RAIL_PINS, LANE_MAX_PADS = 0.8, 1.2, 0.3, 1
 # from its pin, would cover the exit of a neighbouring fine-pitch signal pin (same tests as the
 # lanes), the seat slides along the pin row, away from that pin, until it clears.
 DECAP_SLIDE = os.environ.get("PCBFLOW_DECAP_SLIDE", "0") == "1"
+# ⚠ A `between` RULE WAS A SPRING ONLY, NEVER A SEAT (brain_board mV45p, 2026-11-18): D26 / D27
+# (`near` J7 4 mm, satellites) were seated at J7's centre, the legaliser's nearest free spot
+# was in front of the D+/D- pins, and a soft `between` J7.A6-U38 moved nothing. With
+# PCBFLOW_BETWEEN_SEAT=1 a part-target `near` satellite that also has a `between` rule is
+# seated on that line, just clear of its anchor's courtyard.
+BETWEEN_SEAT = os.environ.get("PCBFLOW_BETWEEN_SEAT", "0") == "1"
+_BETWEEN, _QTARGET = {}, {}
 
 
 def halo(part):
@@ -885,6 +892,10 @@ def _place(parts, notes, rules, keep=(), hint_out=None):
     if near_springs:
         log.append("near springs: %s" % " ".join("%s->%s x%g" % (a_, b_, w_) for a_, b_, _, w_, _ in near_springs))
     target = {r: np.array([gx[idx[r]], gy[idx[r]]]) for r in free}
+    _QTARGET.clear()
+    _QTARGET.update(target)
+    _BETWEEN.clear()
+    _BETWEEN.update({r["ref"]: r for r in rules if r["kind"] == "between" and r.get("ref")})
 
     # ---- 3. turn
     where = {}
@@ -1417,7 +1428,38 @@ def _seat(r, P, pl, anc):
         return t
     if "." in r.get("target", ""):
         return P.pad(*r["target"].split(".", 1))
+    if BETWEEN_SEAT and r["kind"] == "near" and r.get("ref") in _BETWEEN:
+        t = _between_seat(_BETWEEN[r["ref"]], P, pl, anc, r["ref"])
+        if t is not None:
+            return t
     return np.asarray(pl[anc][:2])
+
+
+def _between_seat(br, P, pl, anc, ref):
+    """The first point of the between line (a -> b) clear of anc's courtyard by the part's
+    half size + 0.5 mm; an end not yet placed is taken at its quadratic optimum."""
+    def end(t):
+        if "." in t:
+            tr = t.split(".", 1)[0]
+            return P.pad(*t.split(".", 1)) if tr in pl else None
+        if t in pl:
+            return np.asarray(pl[t][:2], float)
+        q = _QTARGET.get(t)
+        return None if q is None else np.asarray(q, float)
+    a, b = end(br["a"]), end(br["b"])
+    if a is None or b is None:
+        return None
+    cy = np.asarray(P.crtyd(anc), float)
+    lo, hi = cy.min(axis=0), cy.max(axis=0)
+    half = float(np.max(np.ptp(np.asarray(P.parts[ref]["crtyd"] or [[0, 0], [1, 1]], float), axis=0))) / 2.0
+    m = half + 0.5
+    v = b - a
+    L = float(np.hypot(*v)) or 1e-9
+    for s in np.arange(0.0, L, 0.1):
+        p = a + v * (s / L)
+        if p[0] < lo[0] - m or p[0] > hi[0] + m or p[1] < lo[1] - m or p[1] > hi[1] + m:
+            return p
+    return None
 
 
 def _slide_seat(r, P, anc, pin, u, t):
