@@ -46,11 +46,11 @@ _clock = _time_mod.process_time if os.environ.get("CLOSE_LAST_CPU_CLOCK", "1") =
 # put back 25 times through _rip_one's first/stay retries, 600 s spent, and ten nets later
 # in the list were never tried at all. With CLOSE_LAST_NET_SHARE=k a net's search ends at
 # k x its fair share of what is left (left / nets left), never under NET_SHARE_MIN_S.
-NET_SHARE = float(os.environ.get("CLOSE_LAST_NET_SHARE", "0"))
+NET_SHARE = float(os.environ.get("CLOSE_LAST_NET_SHARE", "2"))
 NET_SHARE_MIN_S = float(os.environ.get("CLOSE_LAST_NET_SHARE_MIN_S", "30"))
 # and with CLOSE_LAST_MAX_RESTORES=n a net whose way through was taken up and put back n
 # times is left open for this pass: a time share alone still lets it circle its slice.
-MAX_RESTORES = int(os.environ.get("CLOSE_LAST_MAX_RESTORES", "0"))
+MAX_RESTORES = int(os.environ.get("CLOSE_LAST_MAX_RESTORES", "3"))
 _RESTORES = {}
 
 LAYERS = ("F.Cu", "In2.Cu", "B.Cu")
