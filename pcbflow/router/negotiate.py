@@ -619,6 +619,10 @@ class Router(CoupledMixin):
     # round 32 with 27 sharing, all ripped, while round 28 had left 21. With this on, _rounds
     # keeps the copper of its best round (fewest sharing + failed) and ends on it.
     BEST_ROUND = os.environ.get("ROUTER_BEST_ROUND", "0") == "1"
+    # pf's ceiling (0 = none). Past a few hundred, occupied cells are walls whatever pf is,
+    # and the round-to-round swing (mV25: 21..41 sharing from pf 1e3 on) is the price
+    # outrunning history (hf 0.4 a round): a capped pf leaves history to break the ties.
+    PF_MAX = float(os.environ.get("ROUTER_PF_MAX", "0"))
     PAIR_DISPLACE = 3                # rule-meeting attempts _displace may try per pair
     PAIR_REOPEN = True               # the pair finish also takes on a pair the negotiation ripped out
     COUPLE_WALLS = True              # a coupled centreline goes round pairs already to the rules
@@ -3543,6 +3547,8 @@ class Router(CoupledMixin):
                 self.log("  out of time")
                 break
             pf *= pf_mul
+            if self.PF_MAX > 0:
+                pf = min(pf, self.PF_MAX)
         if (self.BEST_ROUND and snap is not None and todo and last_score is not None
                 and snap_score < last_score):
             for n, (pp, nk, fl, no, npth) in snap.items():
