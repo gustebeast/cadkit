@@ -52,12 +52,14 @@ IC_EDGE_HALO = os.environ.get("PCBFLOW_IC_EDGE_HALO", "1") == "1"   # see _drop
 # U221 (WSON-8, 0.5 mm) has no escape halo -- too few pins -- so C327, its VBIAS decap, seated
 # 1 mm in front of pin 4 and across pin 3: EN5 boxed in by +5V_RAW, +3V3D, the GND pad and
 # the cap, and no via allowed in a pasted land; open through route and close_last both.
-# Small anchors only: an IC over IC_PADS has its escape halo (mV41p: lanes round U36 too
-# stranded C50 into U1's spot -- NO ROOM). With PCBFLOW_PIN_LANES=1 a satellite is dropped with the outward lane of each of its
+# A decap may stand inside its anchor's halo (_drop_sat), which is how C327 got there.
+# Anchors up to LANE_MAX_PADS, and A FALLBACK: a satellite whose rule breaks with the lanes
+# held is dropped again without them (mV41p, lanes on every anchor: C50 stranded off U36 into
+# U1's spot -- NO ROOM). With PCBFLOW_PIN_LANES=1 a satellite is dropped with the outward lane of each of its
 # anchor's signal pins held: a pin with an other-net neighbour closer than LANE_PITCH, on a
 # net under LANE_RAIL_PINS pins (a rail leaves by its pour), not one of the satellite's nets.
 PIN_LANES = os.environ.get("PCBFLOW_PIN_LANES", "0") == "1"
-LANE_PITCH, LANE_LEN, LANE_CLR, LANE_RAIL_PINS = 0.8, 1.2, 0.3, 12
+LANE_PITCH, LANE_LEN, LANE_CLR, LANE_RAIL_PINS, LANE_MAX_PADS = 0.8, 1.2, 0.3, 12, 16
 
 
 def halo(part):
@@ -2331,11 +2333,15 @@ def _drop_sat(G, parts, c, t, rots, pl, forbid, anchor, rule, near_mm=None):
     lanes = _pin_lanes(G, parts, pl, c, anchor) if PIN_LANES else None
     if lanes is not None:
         G.occ += lanes
-    try:
-        return _drop_sat_(G, parts, c, t, rots, pl, forbid, anchor, rule, near_mm, pcap, tight, plain)
-    finally:
-        if lanes is not None:
+        try:
+            ok = _drop_sat_(G, parts, c, t, rots, pl, forbid, anchor, rule, near_mm, pcap, tight, plain)
+        finally:
             G.occ -= lanes
+        if ok and (rule is None or _slack(rule, parts, pl) >= -0.05):
+            return True
+        if ok:
+            _lift(G, parts, pl, c)
+    return _drop_sat_(G, parts, c, t, rots, pl, forbid, anchor, rule, near_mm, pcap, tight, plain)
 
 
 _NET_PINS = {}
@@ -2343,8 +2349,8 @@ _NET_PINS = {}
 
 def _pin_lanes(G, parts, pl, c, anchor):
     """The cells in front of anchor's fine-pitch signal pins (PIN_LANES), as an occ delta."""
-    if anchor not in pl or anchor not in parts or halo(parts[anchor]) > HALO_SMALL:
-        return None                     # a big IC keeps its escape halo already (_drop)
+    if anchor not in pl or anchor not in parts or parts[anchor].get("n_own", len(parts[anchor]["pads"])) > LANE_MAX_PADS:
+        return None
     key = id(parts)
     if key not in _NET_PINS:
         n = {}
