@@ -1507,11 +1507,40 @@ class Router(CoupledMixin):
     # rail dives on ONE named layer and the other follows through the same spot (each
     # order, plain and with dives priced harder). The first attempt that meets the rules
     # and shares nothing is kept; if none does, the fewest faults win, the original first.
+    # ⚠ ONE PAIR MUST NOT TAKE EVERY PAIR'S TIME (brain_board mV43a, 2026-11-18): the pairs go
+    # one after another on what the run has left; FLASH's re-negotiations (3, each put back)
+    # ran 1552 -> 1839 s and HUBU and MCU, next, found the deadline gone -- "kept as
+    # negotiated", then ripped by _no_shorts. With ROUTER_PAIR_SHARE=k each pair works to
+    # k x its fair share of the time left (never under PAIR_SHARE_MIN_S), as close_last does.
+    PAIR_SHARE = float(os.environ.get("ROUTER_PAIR_SHARE", "0"))
+    PAIR_SHARE_MIN_S = 30.0
+    _pair_one = None
+
     def _finish_pairs(self):
+        if self.PAIR_SHARE <= 0 or getattr(self, "_deadline", None) is None:
+            return self._finish_pairs_()
+        glob = self._deadline
+        heads = [a for a in self.nets if a.mate is not None and a.partner is None and a.group is not None]
+        try:
+            for i, a in enumerate(heads):
+                self._deadline = glob
+                left = glob - _clock()
+                if left > 0:
+                    self._deadline = min(glob, _clock() + max(self.PAIR_SHARE_MIN_S,
+                                                              self.PAIR_SHARE * left / (len(heads) - i)))
+                self._pair_one = a
+                self._finish_pairs_()
+        finally:
+            self._pair_one = None
+            self._deadline = glob
+
+    def _finish_pairs_(self):
         pf = getattr(self, "_pf_last", 1.0)
         for a in list(self.nets):
             b = a.mate
             if b is None or a.partner is not None or a.group is None:
+                continue
+            if self._pair_one is not None and a is not self._pair_one:
                 continue
             if self._left(1.0) <= 0.0 and not (a.failed or b.failed):
                 self.log("  pair %s/%s: past the run's deadline, kept as negotiated" % (a.name, b.name))
