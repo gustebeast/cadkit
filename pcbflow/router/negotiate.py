@@ -618,7 +618,7 @@ class Router(CoupledMixin):
     # reached 1e6 and the sharing count swung 21..41 from round to round; the budget ran out at
     # round 32 with 27 sharing, all ripped, while round 28 had left 21. With this on, _rounds
     # keeps the copper of its best round (fewest sharing + failed) and ends on it.
-    BEST_ROUND = os.environ.get("ROUTER_BEST_ROUND", "0") == "1"
+    BEST_ROUND = os.environ.get("ROUTER_BEST_ROUND", "1") == "1"
     # pf's ceiling (0 = none). Past a few hundred, occupied cells are walls whatever pf is,
     # and the round-to-round swing (mV25: 21..41 sharing from pf 1e3 on) is the price
     # outrunning history (hf 0.4 a round): a capped pf leaves history to break the ties.
