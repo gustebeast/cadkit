@@ -621,6 +621,7 @@ class Router(CoupledMixin):
     BEST_ROUND = os.environ.get("ROUTER_BEST_ROUND", "1") == "1"
     TREE_PARTIAL = os.environ.get("ROUTER_TREE_PARTIAL", "1") == "1"   # see _bad_joins
     RIP_RECHECK = os.environ.get("ROUTER_RIP_RECHECK", "1") == "1"     # see _rip
+    NO_SHORTS_COVER = os.environ.get("ROUTER_NO_SHORTS_COVER", "0") == "1"   # see _no_shorts
     TREE_PARTIAL_MIN = 6             # pieces: a smaller tree net is ripped whole, as before
     # pf's ceiling (0 = none). Past a few hundred, occupied cells are walls whatever pf is,
     # and the round-to-round swing (mV25: 21..41 sharing from pf 1e3 on) is the price
@@ -3109,7 +3110,17 @@ class Router(CoupledMixin):
                        and any(c.size for c in self._conflicts(n))]
             if not sharing:
                 return
-            sharing.sort(key=lambda n: (not n.plane, n.mate is not None, n in done))
+            # ⚠ RIP THE NET IN THE MOST CONFLICTS FIRST (brain_board mV40, 2026-11-18): by the
+            # order above, non-pair signals went first, so GADGET_DP -- beside ten other nets --
+            # cost SW_PU_MID, U15_ILIM, MCU_TX, SEL_PED, +3V3_UI, HUB2_DP/DM... and then went
+            # itself: 26 nets ripped here. With ROUTER_NO_SHORTS_COVER=1, after the plane
+            # nets (their shared joins only), the signal that shares with the most others goes
+            # first -- a greedy cover; ties as before.
+            if self.NO_SHORTS_COVER:
+                deg = {n: (0 if n.plane else len(self._sharers([n]))) for n in sharing}
+                sharing.sort(key=lambda n: (not n.plane, -deg[n], n.mate is not None, n in done))
+            else:
+                sharing.sort(key=lambda n: (not n.plane, n.mate is not None, n in done))
             n = sharing[0]
             self.log("  still sharing after the finish: %s -- ripped (a short is worse than "
                      "an open)" % n.name)

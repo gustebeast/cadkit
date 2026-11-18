@@ -48,6 +48,16 @@ WINDOW = 18.0       # mm searched round a part's target before widening
 HALO_IC, HALO_SMALL, IC_PADS, HALO_MAX = 1.0, 0.25, 8, 2.5
 HALO_PER_PIN = float(os.environ.get("PLACE_HALO_K", "0.15"))
 IC_EDGE_HALO = os.environ.get("PCBFLOW_IC_EDGE_HALO", "1") == "1"   # see _drop
+# ⚠ A FINE-PITCH SIGNAL PIN'S ONLY WAY OUT IS STRAIGHT ON (brain_board mV40, 2026-11-18):
+# U221 (WSON-8, 0.5 mm) has no escape halo -- too few pins -- so C327, its VBIAS decap, seated
+# 1 mm in front of pin 4 and across pin 3: EN5 boxed in by +5V_RAW, +3V3D, the GND pad and
+# the cap, and no via allowed in a pasted land; open through route and close_last both.
+# Small anchors only: an IC over IC_PADS has its escape halo (mV41p: lanes round U36 too
+# stranded C50 into U1's spot -- NO ROOM). With PCBFLOW_PIN_LANES=1 a satellite is dropped with the outward lane of each of its
+# anchor's signal pins held: a pin with an other-net neighbour closer than LANE_PITCH, on a
+# net under LANE_RAIL_PINS pins (a rail leaves by its pour), not one of the satellite's nets.
+PIN_LANES = os.environ.get("PCBFLOW_PIN_LANES", "0") == "1"
+LANE_PITCH, LANE_LEN, LANE_CLR, LANE_RAIL_PINS = 0.8, 1.2, 0.3, 12
 
 
 def halo(part):
@@ -2318,6 +2328,61 @@ def _drop_sat(G, parts, c, t, rots, pl, forbid, anchor, rule, near_mm=None):
                 return True
             plain = (list(pl[c]), s0)
             _lift(G, parts, pl, c)
+    lanes = _pin_lanes(G, parts, pl, c, anchor) if PIN_LANES else None
+    if lanes is not None:
+        G.occ += lanes
+    try:
+        return _drop_sat_(G, parts, c, t, rots, pl, forbid, anchor, rule, near_mm, pcap, tight, plain)
+    finally:
+        if lanes is not None:
+            G.occ -= lanes
+
+
+_NET_PINS = {}
+
+
+def _pin_lanes(G, parts, pl, c, anchor):
+    """The cells in front of anchor's fine-pitch signal pins (PIN_LANES), as an occ delta."""
+    if anchor not in pl or anchor not in parts or halo(parts[anchor]) > HALO_SMALL:
+        return None                     # a big IC keeps its escape halo already (_drop)
+    key = id(parts)
+    if key not in _NET_PINS:
+        n = {}
+        for ref in parts:
+            for q in parts[ref]["pads"]:
+                if q["net"]:
+                    n[q["net"]] = n.get(q["net"], 0) + 1
+        _NET_PINS.clear()
+        _NET_PINS[key] = n
+    npins = _NET_PINS[key]
+    own = {q["net"] for q in parts[c]["pads"] if q["net"]}
+    P = pi.Placed(parts, pl)
+    cy = np.asarray(P.crtyd(anchor), float)
+    lo, hi = cy.min(axis=0), cy.max(axis=0)
+    pads = [(q, P.pad(anchor, q["num"])) for q in parts[anchor]["pads"] if q["num"] and q["net"]]
+    lane = np.zeros(G.occ.shape, bool)
+    for q, pp in pads:
+        nm = q["net"]
+        if nm in own or npins.get(nm, 0) >= LANE_RAIL_PINS:
+            continue
+        if not any(q2["net"] != nm and np.hypot(*(p2 - pp)) < LANE_PITCH for q2, p2 in pads):
+            continue
+        half = min(q["size"]) / 2.0 + LANE_CLR
+        gaps = [pp[0] - lo[0], hi[0] - pp[0], pp[1] - lo[1], hi[1] - pp[1]]
+        k = int(np.argmin(gaps))
+        if k < 2:
+            out = ((G.X < lo[0] + 0.05) & (G.X > lo[0] - LANE_LEN)) if k == 0 else                   ((G.X > hi[0] - 0.05) & (G.X < hi[0] + LANE_LEN))
+            along = np.abs(G.Y - pp[1]) <= half
+        else:
+            out = ((G.Y < lo[1] + 0.05) & (G.Y > lo[1] - LANE_LEN)) if k == 2 else                   ((G.Y > hi[1] - 0.05) & (G.Y < hi[1] + LANE_LEN))
+            along = np.abs(G.X - pp[0]) <= half
+        lane |= out & along
+    if not lane.any():
+        return None
+    return lane.astype(G.occ.dtype)
+
+
+def _drop_sat_(G, parts, c, t, rots, pl, forbid, anchor, rule, near_mm, pcap, tight, plain):
     big = (rule is not None and (rule["kind"] == "decap" or pcap or tight)
            and anchor in pl and halo(parts[anchor]) > HALO_SMALL)
     delta = None
