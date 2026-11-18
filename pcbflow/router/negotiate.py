@@ -619,8 +619,8 @@ class Router(CoupledMixin):
     # round 32 with 27 sharing, all ripped, while round 28 had left 21. With this on, _rounds
     # keeps the copper of its best round (fewest sharing + failed) and ends on it.
     BEST_ROUND = os.environ.get("ROUTER_BEST_ROUND", "1") == "1"
-    TREE_PARTIAL = os.environ.get("ROUTER_TREE_PARTIAL", "0") == "1"   # see _bad_joins
-    RIP_RECHECK = os.environ.get("ROUTER_RIP_RECHECK", "0") == "1"     # see _rip
+    TREE_PARTIAL = os.environ.get("ROUTER_TREE_PARTIAL", "1") == "1"   # see _bad_joins
+    RIP_RECHECK = os.environ.get("ROUTER_RIP_RECHECK", "1") == "1"     # see _rip
     TREE_PARTIAL_MIN = 6             # pieces: a smaller tree net is ripped whole, as before
     # pf's ceiling (0 = none). Past a few hundred, occupied cells are walls whatever pf is,
     # and the round-to-round swing (mV25: 21..41 sharing from pf 1e3 on) is the price
