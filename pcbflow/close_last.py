@@ -42,6 +42,16 @@ import time as _time_mod    # noqa: E402
 # whatever runs beside it. Nothing here runs in a subprocess, so CPU time is its own work.
 # CLOSE_LAST_CPU_CLOCK=0 restores the wall clock.
 _clock = _time_mod.process_time if os.environ.get("CLOSE_LAST_CPU_CLOCK", "1") == "1" else _time_mod.time
+# ⚠ ONE NET MUST NOT EAT THE CLOCK (brain_board mV40, 2026-11-18): UI_ENC_B was taken up and
+# put back 25 times through _rip_one's first/stay retries, 600 s spent, and ten nets later
+# in the list were never tried at all. With CLOSE_LAST_NET_SHARE=k a net's search ends at
+# k x its fair share of what is left (left / nets left), never under NET_SHARE_MIN_S.
+NET_SHARE = float(os.environ.get("CLOSE_LAST_NET_SHARE", "0"))
+NET_SHARE_MIN_S = float(os.environ.get("CLOSE_LAST_NET_SHARE_MIN_S", "30"))
+# and with CLOSE_LAST_MAX_RESTORES=n a net whose way through was taken up and put back n
+# times is left open for this pass: a time share alone still lets it circle its slice.
+MAX_RESTORES = int(os.environ.get("CLOSE_LAST_MAX_RESTORES", "0"))
+_RESTORES = {}
 
 LAYERS = ("F.Cu", "In2.Cu", "B.Cu")
 WIDTH = 0.2                   # the board's own signal width: a QFN pad row is on 0.4
@@ -767,6 +777,10 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
     elif os.path.isfile(rec):
         os.remove(rec)
     board = pcbnew.LoadBoard(stem + ".kicad_pcb")
+    _RESTORES[net] = _RESTORES.get(net, 0) + 1
+    if MAX_RESTORES and _RESTORES[net] >= MAX_RESTORES:
+        print("close_last: %s -- put back %d times, left open this pass" % (net, _RESTORES[net]))
+        return board, 0
     # the net that would not join goes first next time, before the others take its room
     # (RR_8: SWCLK, joined last, found every way out filled by the three joined before it);
     # if it is already first it stays where it is and the way through is looked for again
@@ -826,6 +840,10 @@ def main(stem):
             print("close_last: out of time after %.0f s -- left open: %s"
                   % (_clock() - _t0, ", ".join(t[0] for t in todo[_i:])))
             break
+        _end = _t0 + _budget
+        if NET_SHARE > 0:
+            _left = _end - _clock()
+            _end = min(_end, _clock() + max(NET_SHARE_MIN_S, NET_SHARE * _left / (len(todo) - _i)))
         # zone to zone: an island nothing goes through, joined to the plane by a via
         # ⚠ ONCE PER NET, THEN ROUTED (optical fold, 2026-11-11): every later zone-to-zone
         # item on a net already stitched was skipped outright, so a pour sliver round U7.1/2
@@ -936,7 +954,7 @@ def main(stem):
         for _i, width in enumerate(_ladder):
             for (la, pa), (lb, pb), step in tries:
                 # the clock again: one net's pairings can outlast the whole budget
-                if _clock() - _t0 > _budget:
+                if _clock() > _end:
                     break
                 res = RS.maze3d(model, layers, pa, la, pb, lb, w=width, step=step,
                                 reach=REACH)
@@ -950,13 +968,15 @@ def main(stem):
         if res is None:
             print("close_last: %s -- no path between (%.2f, %.2f) and (%.2f, %.2f)"
                   % (net, pa[0], pa[1], pb[0], pb[1]))
-            if _clock() - _t0 < _budget:
+            if _clock() < _end:
                 # then a way that keeps clear of other nets' track wherever it can: a longer
                 # one that takes up less leaves the nets taken up more room to join again
                 for sc in (1.0, 4.0):
+                    if MAX_RESTORES and _RESTORES.get(net, 0) >= MAX_RESTORES:
+                        break
                     board, ok = _rip_one(board, stem, net, model, layers, layer_id, named, gap,
-                                         tries[:4] + tries[-2:], close_w, _t0 + _budget, sc=sc)
-                    if ok or _clock() - _t0 > _budget:
+                                         tries[:4] + tries[-2:], close_w, _end, sc=sc)
+                    if ok or _clock() > _end:
                         break
                 made += ok
             continue
