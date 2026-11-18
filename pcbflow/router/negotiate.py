@@ -622,6 +622,7 @@ class Router(CoupledMixin):
     TREE_PARTIAL = os.environ.get("ROUTER_TREE_PARTIAL", "1") == "1"   # see _bad_joins
     RIP_RECHECK = os.environ.get("ROUTER_RIP_RECHECK", "1") == "1"     # see _rip
     NO_SHORTS_COVER = os.environ.get("ROUTER_NO_SHORTS_COVER", "1") == "1"   # see _no_shorts
+    RIP_MATE_LAND = os.environ.get("ROUTER_RIP_MATE_LAND", "0") == "1"       # see _rip
     TREE_PARTIAL_MIN = 6             # pieces: a smaller tree net is ripped whole, as before
     # pf's ceiling (0 = none). Past a few hundred, occupied cells are walls whatever pf is,
     # and the round-to-round swing (mV25: 21..41 sharing from pf 1e3 on) is the price
@@ -3459,6 +3460,21 @@ class Router(CoupledMixin):
                     and not any(p.size and ((self.occ_t[p] >= 2).any() or self._via_shares(p))
                                 for p in net.paths)):
                 self.log("  %s: listed as sharing, but none of its copper shares space now -- kept"
+                         % net.name)
+                continue
+            # ⚠ ...AND A PAIR RAIL MEETING ONLY ITS MATE AT ITS OWN LANDS IS THE PAIR FINISH'S
+            # (brain_board mV42a, 2026-11-18): MCU_DP "still shares space beside MCU_DM" at
+            # (116.13, 104.75), 0.8 mm off U1.123 -- the fan-out the negotiation already let
+            # them share (MATE_LAND_MM) -- ripped here, BEFORE _finish_pairs could lay that
+            # fan-out coupled; MCU, FLASH, HUBU and GADGET rails all went this way. With
+            # ROUTER_RIP_MATE_LAND=1 such a rail is kept for the pair finish; _no_shorts still
+            # takes out whatever shares after it.
+            if (self.RIP_MATE_LAND and self.MATE_LAND_MM > 0 and not net.failed and not net.plane
+                    and net.paths and (net.mate is not None or net.partner is not None)
+                    and not any(p.size and self._via_shares(p) for p in net.paths)
+                    and not any(p.size and self._drop_mate_land(net, p[self.occ_t[p] >= 2]).size
+                                for p in net.paths)):
+                self.log("  %s: shares only with its mate at its own lands -- kept for the pair finish"
                          % net.name)
                 continue
             if not net.failed:
