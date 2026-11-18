@@ -1589,6 +1589,11 @@ def _local(G, parts, pl, refs, rots, inreg, wnet, rules=(), notes=None, sats=Non
     # (each spreads DEMAND_WIRE x its half-perimeter over its box); a part pays CROWD_W x the
     # demand above the board's SPREAD_PCT percentile under its courtyard, and a crowded part
     # is also tried SPREAD_STEPS mm downhill on the map, not only at its nets' optimum.
+    # ⚠ MEASURED AND NOT KEPT (brain_board mV31, --to-routability, global plan overflow):
+    # off 8.49 over 25 squares; W 2 / 85th 9.57 over 23; W 1 / 92nd 14.69 over 33. RUDY is
+    # wire density, and this board's overflow is F.Cu pin escape at a few parts (J7's ESD
+    # clamps, U209, U38): the term moved each jam somewhere else. Leave it off; a spreading
+    # term that works will have to price escape room at the pins, not box demand.
     spread = os.environ.get("PCBFLOW_SPREAD") == "1"
     crowd_w = float(os.environ.get("PCBFLOW_SPREAD_W", "2.0"))
     crowd_pct = float(os.environ.get("PCBFLOW_SPREAD_PCT", "85"))
