@@ -620,6 +620,7 @@ class Router(CoupledMixin):
     # keeps the copper of its best round (fewest sharing + failed) and ends on it.
     BEST_ROUND = os.environ.get("ROUTER_BEST_ROUND", "1") == "1"
     TREE_PARTIAL = os.environ.get("ROUTER_TREE_PARTIAL", "0") == "1"   # see _bad_joins
+    RIP_RECHECK = os.environ.get("ROUTER_RIP_RECHECK", "0") == "1"     # see _rip
     TREE_PARTIAL_MIN = 6             # pieces: a smaller tree net is ripped whole, as before
     # pf's ceiling (0 = none). Past a few hundred, occupied cells are walls whatever pf is,
     # and the round-to-round swing (mV25: 21..41 sharing from pf 1e3 on) is the price
@@ -3318,6 +3319,10 @@ class Router(CoupledMixin):
             rv = (path[via] % (H * W)) if via.size else np.empty(0, np.int64)
             if c.size or (rv.size and (self.occ_v[rv] >= 2).any()):
                 bad.append(q)
+        if tree and not (bad and len(bad) < len(net.paths) - nfix):
+            # why a big tree net goes out whole (mV33b: +3V3D did, EN5 / GND did not)
+            self.log("  %s: tree partial declined -- %d of %d path(s) share (%d declared), %d piece(s)"
+                     % (net.name, len(bad), len(net.paths), nfix, len(net.pieces)))
         return bad if bad and len(bad) < len(net.paths) - nfix else None
 
     @staticmethod
@@ -3434,7 +3439,22 @@ class Router(CoupledMixin):
                 self.log("  %s: only pour pieces cut off, no join shares space -- kept for the "
                          "island pass" % net.name)
                 continue
+            # ⚠ THE LIST IS STALE BY THE TIME IT GETS HERE (brain_board mV33c, 2026-11-18):
+            # +3V3D (94 paths) and +5V_CM5 (14) were handed to _rip as sharing, but at the rip
+            # NONE of their paths shared space -- the pair finish and repairs after the rounds
+            # had moved the others away. Ripped anyway: 87 + 15 pads open for no conflict.
+            # Re-read now; a net none of whose copper shares space keeps it.
+            if (self.RIP_RECHECK and not net.failed and not net.plane and net.paths
+                    and not any(p.size and ((self.occ_t[p] >= 2).any() or self._via_shares(p))
+                                for p in net.paths)):
+                self.log("  %s: listed as sharing, but none of its copper shares space now -- kept"
+                         % net.name)
+                continue
             if not net.failed:
+                if self.TREE_PARTIAL and not net.plane and len(net.pieces) >= self.TREE_PARTIAL_MIN:
+                    self.log("  %s: tree partial n/a -- plane %s, failed %s, %d path(s), %d declared"
+                             % (net.name, net.plane, net.failed, len(net.paths),
+                                len(net.fixed) if net.fixed else 0))
                 self.log("  %s still shares space%s: ripped out" % (net.name, self._where(net)))
             self._unmark(net)
             net.paths = []
