@@ -460,6 +460,16 @@ def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, k
     floor = pi.unregioned_sensitive(parts, rules)
     for f_ in floor:
         say("WARN " + f_)
+    # held parts inside the region they belong to with no rule binding them there: they leak the
+    # day the hold goes (place_intent.region_leaks; brain_board mV31). PCBFLOW_REGION_LEAK_STOP=1
+    # stops the flow on any.
+    leaks_ = pi.region_leaks(parts, rules)
+    for g_, refs_ in leaks_:
+        say("REGION LEAK %s: %d held part(s) belong there by the netlist but no in_region binds "
+            "them -- bind them, or list them in the region's `free`: %s" % (g_, len(refs_), " ".join(refs_)))
+    if leaks_ and os.environ.get("PCBFLOW_REGION_LEAK_STOP") == "1":
+        say("REGION LEAK -- the flow stops before placement (PCBFLOW_REGION_LEAK_STOP=1)")
+        return 2
     say("intent: %d rules%s" % (len(rules), (" (+ " + ", ".join(added) + ")") if added else ""))
     if widened:
         say("net widths from `current`: " + ", ".join(widened))
