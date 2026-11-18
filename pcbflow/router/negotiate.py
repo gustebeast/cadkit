@@ -623,7 +623,7 @@ class Router(CoupledMixin):
     RIP_RECHECK = os.environ.get("ROUTER_RIP_RECHECK", "1") == "1"     # see _rip
     NO_SHORTS_COVER = os.environ.get("ROUTER_NO_SHORTS_COVER", "1") == "1"   # see _no_shorts
     RIP_MATE_LAND = os.environ.get("ROUTER_RIP_MATE_LAND", "1") == "1"       # see _rip
-    PAIR_LOCKSTEP = os.environ.get("ROUTER_PAIR_LOCKSTEP", "0") == "1"       # see _route_in
+    PAIR_LOCKSTEP = os.environ.get("ROUTER_PAIR_LOCKSTEP", "1") == "1"       # see _route_in
     LOCKSTEP_MM = float(os.environ.get("ROUTER_LOCKSTEP_MM", "1.0"))
     PAIR_BAND = float(os.environ.get("ROUTER_PAIR_BAND", "0.6"))   # the mate's price in its band
     PAIR_VIA_REL = float(os.environ.get("ROUTER_PAIR_VIA_REL", "0"))     # see _route_in
