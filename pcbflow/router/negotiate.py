@@ -623,6 +623,8 @@ class Router(CoupledMixin):
     RIP_RECHECK = os.environ.get("ROUTER_RIP_RECHECK", "1") == "1"     # see _rip
     NO_SHORTS_COVER = os.environ.get("ROUTER_NO_SHORTS_COVER", "1") == "1"   # see _no_shorts
     RIP_MATE_LAND = os.environ.get("ROUTER_RIP_MATE_LAND", "1") == "1"       # see _rip
+    PAIR_LOCKSTEP = os.environ.get("ROUTER_PAIR_LOCKSTEP", "0") == "1"       # see _route_in
+    LOCKSTEP_MM = 1.0
     TREE_PARTIAL_MIN = 6             # pieces: a smaller tree net is ripped whole, as before
     # pf's ceiling (0 = none). Past a few hundred, occupied cells are walls whatever pf is,
     # and the round-to-round swing (mV25: 21..41 sharing from pf 1e3 on) is the price
@@ -900,6 +902,35 @@ class Router(CoupledMixin):
             for k in range(L):
                 if k not in allowed:
                     legal[k] = False
+        # ⚠ A RELAXED PAIR STILL CHANGES LAYER AS A PAIR (brain_board mV41, 2026-11-18): every USB
+        # pair hit RELAX_AFTER ("routing it on any layer"), both rails went free independently,
+        # and verify failed them all -- GADGET_DP 13 vias against DM's 5, FLASH_DM 15, one rail
+        # diving without its mate. With ROUTER_PAIR_LOCKSTEP=1 the mate of a relaxed pair may be
+        # on layer k only within LOCKSTEP_MM of its leader's copper on k (so it changes layer
+        # where the leader does: mated vias), any layer within MATE_LAND_MM of its own lands
+        # (the fan-out); the leader keeps the freedom the relax gave it.
+        if (self.PAIR_LOCKSTEP and net.relaxed and net.same_layer and net.partner is not None
+                and net.partner.paths and not net.partner.failed):
+            lead = np.zeros((L, h, w), bool)
+            for p_ in net.partner.paths:
+                if not p_.size:
+                    continue
+                kk = p_ // (H * W)
+                rr = p_ % (H * W)
+                ii, jj = rr // W - i0, rr % W - j0
+                ok = (ii >= 0) & (ii < h) & (jj >= 0) & (jj < w)
+                lead[kk[ok], ii[ok], jj[ok]] = True
+            if lead.any():
+                own2 = np.zeros((h, w), bool)
+                for p_ in net.pieces:
+                    rr = p_ % (H * W)
+                    ii, jj = rr // W - i0, rr % W - j0
+                    ok = (ii >= 0) & (ii < h) & (jj >= 0) & (jj < w)
+                    own2[ii[ok], jj[ok]] = True
+                land = (np.sqrt(S.edt_sq(own2)) * m.pitch <= max(self.MATE_LAND_MM, 1.0)) if own2.any()                     else np.zeros((h, w), bool)
+                for k in range(L):
+                    near = (np.sqrt(S.edt_sq(lead[k])) * m.pitch <= self.LOCKSTEP_MM) if lead[k].any()                         else np.zeros((h, w), bool)
+                    legal[k] &= near | land
         circle = None
         if net.merge is not None:
             X, Y = np.meshgrid(m.cx[j0:j1], m.cy[i0:i1])
