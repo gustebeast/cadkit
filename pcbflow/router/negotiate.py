@@ -619,6 +619,8 @@ class Router(CoupledMixin):
     # round 32 with 27 sharing, all ripped, while round 28 had left 21. With this on, _rounds
     # keeps the copper of its best round (fewest sharing + failed) and ends on it.
     BEST_ROUND = os.environ.get("ROUTER_BEST_ROUND", "1") == "1"
+    TREE_PARTIAL = os.environ.get("ROUTER_TREE_PARTIAL", "0") == "1"   # see _bad_joins
+    TREE_PARTIAL_MIN = 6             # pieces: a smaller tree net is ripped whole, as before
     # pf's ceiling (0 = none). Past a few hundred, occupied cells are walls whatever pf is,
     # and the round-to-round swing (mV25: 21..41 sharing from pf 1e3 on) is the price
     # outrunning history (hf 0.4 a round): a capped pf leaves history to break the ties.
@@ -3288,14 +3290,25 @@ class Router(CoupledMixin):
         return bool(via.size and (self.occ_v[path[via] % (H * W)] >= 2).any())
 
     def _bad_joins(self, net):
-        """A plane net's sharing joins, if _rip would take only those (else None)."""
-        if not (self.PLANE_PARTIAL and net.plane and not net.failed and not net.fixed
-                and len(net.paths) == len(net.pieces) - 1):
+        """A plane net's sharing joins, if _rip would take only those (else None).
+
+        ⚠ ...AND A BIG TREE NET'S (brain_board mV31, 2026-11-18) -- ROUTER_TREE_PARTIAL=1 while
+        measured. +3V3D (87 pads, not a pour) shared space somewhere at the deadline and was
+        ripped whole: 87 unconnected for one crossing, and close_last cannot rebuild a rail
+        that size. A tree net's copper is one path per piece it joined, so taking out k
+        sharing paths leaves k + 1 pieces of legal copper, k opens -- what the plane case
+        counts. Its declared copper (net.fixed, the first paths) is never taken."""
+        nfix = len(net.fixed) if net.fixed else 0
+        tree = (self.TREE_PARTIAL and not net.plane and not net.failed
+                and len(net.pieces) >= self.TREE_PARTIAL_MIN
+                and len(net.paths) - nfix == len(net.pieces) - 1)
+        if not tree and not (self.PLANE_PARTIAL and net.plane and not net.failed and not net.fixed
+                             and len(net.paths) == len(net.pieces) - 1):
             return None
         H, W = self.H, self.W
         bad = []
         for q, path in enumerate(net.paths):
-            if not path.size:
+            if q < nfix or not path.size:
                 continue
             c = path[self.occ_t[path] >= 2]
             k = path // (H * W)
@@ -3303,7 +3316,7 @@ class Router(CoupledMixin):
             rv = (path[via] % (H * W)) if via.size else np.empty(0, np.int64)
             if c.size or (rv.size and (self.occ_v[rv] >= 2).any()):
                 bad.append(q)
-        return bad if bad and len(bad) < len(net.paths) else None
+        return bad if bad and len(bad) < len(net.paths) - nfix else None
 
     def _open_w(self, lock=(), left=()):
         """Open connections on the board: nets ripped out, plane joins ripped (n_open), and
