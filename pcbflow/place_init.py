@@ -60,6 +60,11 @@ IC_EDGE_HALO = os.environ.get("PCBFLOW_IC_EDGE_HALO", "1") == "1"   # see _drop
 # net under LANE_RAIL_PINS pins (a rail leaves by its pour), not one of the satellite's nets.
 PIN_LANES = os.environ.get("PCBFLOW_PIN_LANES", "0") == "1"
 LANE_PITCH, LANE_LEN, LANE_CLR, LANE_RAIL_PINS, LANE_MAX_PADS = 0.8, 1.2, 0.3, 12, 16
+# ⚠ THE NARROW FORM (mV41r: the lane masks moved 21 parts, overflow 7.71 -> 10.53, for one
+# net). With PCBFLOW_DECAP_SLIDE=1 only the decap's SEAT changes: if the cap, seated 1 mm out
+# from its pin, would cover the exit of a neighbouring fine-pitch signal pin (same tests as the
+# lanes), the seat slides along the pin row, away from that pin, until it clears.
+DECAP_SLIDE = os.environ.get("PCBFLOW_DECAP_SLIDE", "0") == "1"
 
 
 def halo(part):
@@ -1406,10 +1411,58 @@ def _seat(r, P, pl, anc):
             c = np.asarray(pl[anc][:2], float)
             ext = max(float(np.dot(q - c, u)) for q in P.crtyd(anc))
             return c + u * (ext + 1.0)
-        return pin + u * 1.0
+        t = pin + u * 1.0
+        if DECAP_SLIDE and not r.get("also"):
+            t = _slide_seat(r, P, anc, pin, u, t)
+        return t
     if "." in r.get("target", ""):
         return P.pad(*r["target"].split(".", 1))
     return np.asarray(pl[anc][:2])
+
+
+def _slide_seat(r, P, anc, pin, u, t):
+    """DECAP_SLIDE: t moved along the pin row off its neighbours' exits (or t as it was)."""
+    parts = P.parts
+    c = r.get("cap") or r.get("ref")
+    if c not in parts or anc not in parts or parts[anc].get("n_own", len(parts[anc]["pads"])) > LANE_MAX_PADS:
+        return t
+    cy = np.asarray(parts[c]["crtyd"] or [[-0.5, -0.5], [0.5, 0.5]], float)
+    half = float(np.max(np.ptp(cy, axis=0))) / 2.0          # either rotation: its long half
+    own = {q["net"] for q in parts[c]["pads"] if q["net"]}
+    npins = {}
+    for ref in parts:
+        for q in parts[ref]["pads"]:
+            if q["net"]:
+                npins[q["net"]] = npins.get(q["net"], 0) + 1
+    # along the pin's EDGE of the package, not across the centre -> pin line: U221.4 is a
+    # corner pin, and that line ran diagonal (the first try slid C327 nowhere)
+    # -- and from the PAD's long axis, not the nearest courtyard edge: WSON's courtyard bulges
+    # on its pad sides, so U221.4's nearest edge was +X (0.49) and its exit is -Y (0.55)
+    qa = next(q for q in parts[anc]["pads"] if q["num"] == r["pin"].split(".", 1)[1])
+    ax = np.array([1.0, 0.0]) if qa["size"][0] >= qa["size"][1] else np.array([0.0, 1.0])
+    u = pi._rot([ax], P.at(anc)[2])[0]
+    u = u / (np.hypot(*u) or 1.0)
+    if float(np.dot(pin - np.asarray(P.at(anc)[:2]), u)) < 0:
+        u = -u
+    w = np.array([-u[1], u[0]])                             # along the pin row
+    pads = [(q, P.pad(anc, q["num"])) for q in parts[anc]["pads"] if q["num"] and q["net"]]
+    lanes = []
+    for q, pp in pads:
+        if q["net"] in own or npins.get(q["net"], 0) >= LANE_RAIL_PINS:
+            continue
+        if float(np.dot(pp - pin, u)) < -0.3:                # not on this pin's side
+            continue
+        if not any(q2["net"] != q["net"] and np.hypot(*(p2 - pp)) < LANE_PITCH for q2, p2 in pads):
+            continue
+        lanes.append((float(np.dot(pp - t, w)), half + min(q["size"]) / 2.0 + LANE_CLR))
+    if not lanes:
+        return t
+    for k in range(0, 31):                                  # the smallest slide, 0.05 mm steps
+        for sg in ((1.0, -1.0) if k else (1.0,)):
+            sl = sg * 0.05 * k
+            if all(abs(off - sl) >= clr for off, clr in lanes):
+                return t + w * sl
+    return t
 
 
 def _local(G, parts, pl, refs, rots, inreg, wnet, rules=(), notes=None, sats=None, passes=3, hints=None):
