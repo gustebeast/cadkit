@@ -625,6 +625,7 @@ class Router(CoupledMixin):
     RIP_MATE_LAND = os.environ.get("ROUTER_RIP_MATE_LAND", "1") == "1"       # see _rip
     PAIR_LOCKSTEP = os.environ.get("ROUTER_PAIR_LOCKSTEP", "0") == "1"       # see _route_in
     LOCKSTEP_MM = 1.0
+    PAIR_VIA_REL = float(os.environ.get("ROUTER_PAIR_VIA_REL", "0"))     # see _route_in
     TREE_PARTIAL_MIN = 6             # pieces: a smaller tree net is ripped whole, as before
     # pf's ceiling (0 = none). Past a few hundred, occupied cells are walls whatever pf is,
     # and the round-to-round swing (mV25: 21..41 sharing from pf 1e3 on) is the price
@@ -1093,6 +1094,17 @@ class Router(CoupledMixin):
                 ok = (ii >= 0) & (ii < h) & (jj >= 0) & (jj < w)
                 cell[kk[ok], ii[ok], jj[ok]] = np.inf
         self._neck_win = (neck_ok, h, w, i0, j0)
+        # ⚠ A PAIR'S VIA PRICE FOLLOWS THE CONGESTION PRICE (lead, 2026-11-18): via_mult x20 is
+        # fixed, while the cells round it climb with pf into the thousands late in the
+        # negotiation -- a dive then costs less than a few cells of crowd and GADGET_DP took
+        # 13. With ROUTER_PAIR_VIA_REL=k a matched net's via costs at least k x the median
+        # finite cell price in its window this round.
+        net._vm_eff = net.via_mult
+        if self.PAIR_VIA_REL > 0 and net.group is not None and net.group.get("max_vias") is not None:
+            smp = cell[:, ::3, ::3]
+            smp = smp[np.isfinite(smp)]
+            if smp.size:
+                net._vm_eff = max(net.via_mult, self.PAIR_VIA_REL * float(np.median(smp)) / self.via_cost)
         # ⚠ A PAIR RUNS TOGETHER: the second net of a matched pair is drawn to the band one
         # pitch off its partner's centreline -- what an engineer does by routing the two as
         # one (coupled pair routing proper is ROUTER.md milestone 3; this is its first step)
@@ -1340,11 +1352,11 @@ class Router(CoupledMixin):
                 tb = np.array([(tk // w).min(), (tk // w).max(), (tk % w).min(), (tk % w).max()], np.int64)
                 legp = None
                 if li == wleg:
-                    legp = self._through(cl, vl, s_, t_, wp & np.isfinite(cl), L, h, w, tb, net.via_mult)
+                    legp = self._through(cl, vl, s_, t_, wp & np.isfinite(cl), L, h, w, tb, getattr(net, "_vm_eff", net.via_mult))
                     if legp is not None:
                         self.wp_used.add(net.name)
                 if legp is None:
-                    path = self._astar(cl, vl.ravel(), s_, t_, L, h, w, tb, self.dir_cost, net.via_mult,
+                    path = self._astar(cl, vl.ravel(), s_, t_, L, h, w, tb, self.dir_cost, getattr(net, "_vm_eff", net.via_mult),
                                        check=True)
                     if path.size == 0:
                         legs_ok = False
@@ -1385,7 +1397,7 @@ class Router(CoupledMixin):
             tk = np.nonzero(tgt)[0] % (h * w)
             tb = np.array([(tk // w).min(), (tk // w).max(), (tk % w).min(), (tk % w).max()], np.int64)
             path = self._astar(cellf, vcell.ravel(), src, tgt, L, h, w,
-                           tb, self.dir_cost, net.via_mult)
+                           tb, self.dir_cost, getattr(net, "_vm_eff", net.via_mult))
             if path.size == 0:
                 return None
             q = int(label[path[0]])
