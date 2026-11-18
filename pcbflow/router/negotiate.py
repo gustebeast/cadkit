@@ -3299,9 +3299,11 @@ class Router(CoupledMixin):
         sharing paths leaves k + 1 pieces of legal copper, k opens -- what the plane case
         counts. Its declared copper (net.fixed, the first paths) is never taken."""
         nfix = len(net.fixed) if net.fixed else 0
+        # (no path-count test for a tree: merge circles and chain legs make one path join
+        # several pieces, so paths != pieces - 1 on exactly the big nets this is for --
+        # _tree_open counts what a rip leaves by connectivity instead)
         tree = (self.TREE_PARTIAL and not net.plane and not net.failed
-                and len(net.pieces) >= self.TREE_PARTIAL_MIN
-                and len(net.paths) - nfix == len(net.pieces) - 1)
+                and len(net.pieces) >= self.TREE_PARTIAL_MIN and len(net.paths) > nfix)
         if not tree and not (self.PLANE_PARTIAL and net.plane and not net.failed and not net.fixed
                              and len(net.paths) == len(net.pieces) - 1):
             return None
@@ -3317,6 +3319,29 @@ class Router(CoupledMixin):
             if c.size or (rv.size and (self.occ_v[rv] >= 2).any()):
                 bad.append(q)
         return bad if bad and len(bad) < len(net.paths) - nfix else None
+
+    @staticmethod
+    def _tree_open(net, drop):
+        """How many joins a tree net is short once the paths `drop` are taken out: the
+        connected groups of its pieces and remaining paths (an item joins another when their
+        cells meet), less one."""
+        items = [np.unique(p) for p in net.pieces if p.size]
+        npc = len(items)
+        items += [np.unique(p) for q, p in enumerate(net.paths) if q not in drop and p.size]
+        par = list(range(len(items)))
+
+        def find(a):
+            while par[a] != a:
+                par[a] = par[par[a]]
+                a = par[a]
+            return a
+        for a in range(len(items)):
+            for b in range(a + 1, len(items)):
+                if a < npc and b < npc:
+                    continue                 # two pads' pieces meet only through copper
+                if find(a) != find(b) and np.intersect1d(items[a], items[b], assume_unique=True).size:
+                    par[find(a)] = find(b)
+        return len({find(a) for a in range(npc)}) - 1
 
     def _open_w(self, lock=(), left=()):
         """Open connections on the board: nets ripped out, plane joins ripped (n_open), and
@@ -3388,7 +3413,10 @@ class Router(CoupledMixin):
                         net.paths[q] = np.empty(0, np.int64)
                         if q < len(net.necks):
                             net.necks[q] = np.zeros(0, bool)
-                    net.n_open = getattr(net, "n_open", 0) + len(bad)
+                    if net.plane:
+                        net.n_open = getattr(net, "n_open", 0) + len(bad)
+                    else:
+                        net.n_open = getattr(net, "n_open", 0) + self._tree_open(net, ())
                     self._mark(net)
                     self.log("  %s: %d of its %d joins still share space%s: those ripped out, the rest kept"
                              % (net.name, len(bad), len(net.paths), self._where(net) or ""))
