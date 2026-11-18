@@ -621,7 +621,7 @@ class Router(CoupledMixin):
     BEST_ROUND = os.environ.get("ROUTER_BEST_ROUND", "1") == "1"
     TREE_PARTIAL = os.environ.get("ROUTER_TREE_PARTIAL", "1") == "1"   # see _bad_joins
     RIP_RECHECK = os.environ.get("ROUTER_RIP_RECHECK", "1") == "1"     # see _rip
-    NO_SHORTS_COVER = os.environ.get("ROUTER_NO_SHORTS_COVER", "0") == "1"   # see _no_shorts
+    NO_SHORTS_COVER = os.environ.get("ROUTER_NO_SHORTS_COVER", "1") == "1"   # see _no_shorts
     TREE_PARTIAL_MIN = 6             # pieces: a smaller tree net is ripped whole, as before
     # pf's ceiling (0 = none). Past a few hundred, occupied cells are walls whatever pf is,
     # and the round-to-round swing (mV25: 21..41 sharing from pf 1e3 on) is the price
