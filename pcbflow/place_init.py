@@ -618,10 +618,16 @@ def _near_reach(parts, rules, pl):
         # ⚠ A WHOLE-PART TARGET IS ITS COURTYARD, NOT ITS CENTRE (brain_board W48, 2026-11-19):
         # `near U1` is measured to U1's courtyard (place_intent P.target), but this check measured
         # to U1's centre and refused C123 in a window that holds U1's own west pads -- "11.4 mm
-        # from U1" across a 24 mm LQFP. Reach is now the centre distance less the courtyard's
-        # radius: never refuses a rule that can be met, may pass one only the placer can judge.
+        # from U1" across a 24 mm LQFP. Reach is now the centre distance less the target's own
+        # radius -- its courtyard's, or for a pad target ("U1.50", a decap's) that pad's offset
+        # from the anchor: never refuses a rule that can be met, may pass one only the placer
+        # can judge.
         reach = 0.0
-        if "." not in r["target"] and parts.get(tr, {}).get("crtyd"):
+        if "." in r["target"]:
+            num = r["target"].split(".", 1)[1]
+            xy = [q["xy"] for q in parts.get(tr, {}).get("pads", ()) if str(q.get("num")) == num]
+            reach = max((float(np.hypot(*v)) for v in xy), default=0.0)
+        elif parts.get(tr, {}).get("crtyd"):
             reach = float(np.hypot(*np.asarray(parts[tr]["crtyd"], float).T).max())
         if tr in pl:
             where, what = np.asarray([pl[tr][:2]], float), "%s (placed)" % tr
