@@ -623,13 +623,17 @@ class Router(CoupledMixin):
     RIP_RECHECK = os.environ.get("ROUTER_RIP_RECHECK", "1") == "1"     # see _rip
     NO_SHORTS_COVER = os.environ.get("ROUTER_NO_SHORTS_COVER", "1") == "1"   # see _no_shorts
     RIP_MATE_LAND = os.environ.get("ROUTER_RIP_MATE_LAND", "1") == "1"       # see _rip
-    PAIR_LOCKSTEP = os.environ.get("ROUTER_PAIR_LOCKSTEP", "1") == "1"       # see _route_in
+    PAIR_LOCKSTEP = os.environ.get("ROUTER_PAIR_LOCKSTEP", "0") == "1"       # see _route_in
     LOCKSTEP_MM = float(os.environ.get("ROUTER_LOCKSTEP_MM", "1.0"))
+    # ⚠ OFF BY DEFAULT AGAIN (lead's rule, 2026-11-18): on the same placement (mV34) the full
+    # flow finished 25 unconnected with LOCKSTEP 1 / BAND 0.3 (mV54) and 3 with 0 / 0.6
+    # (mV55, as mV41): parity improved (4 of 10 pairs mismatched, from 5) but closure is
+    # worth more. Back on only after a finished-board A/B (2 replays an arm) shows it costs none.
     # ⚠ THE MATE'S BAND PULLS HARDER UNDER LOCKSTEP (brain_board mV52d/e, 2026-11-18): at x0.6
     # lockstep's mates kept their layers but wandered (uncoupled 352 / 692 mm); x0.3 brought it
     # to 194 / 194 with parity kept. Tightening LOCKSTEP_MM to 0.6, or pricing a pair's vias off
     # the congestion (PAIR_VIA_REL, deleted), made rails fail instead (joins_open 60 / 60).
-    PAIR_BAND = float(os.environ.get("ROUTER_PAIR_BAND", "0.3"))   # the mate's price in its band
+    PAIR_BAND = float(os.environ.get("ROUTER_PAIR_BAND", "0.6"))   # the mate's price in its band
     TREE_PARTIAL_MIN = 6             # pieces: a smaller tree net is ripped whole, as before
     # pf's ceiling (0 = none). Past a few hundred, occupied cells are walls whatever pf is,
     # and the round-to-round swing (mV25: 21..41 sharing from pf 1e3 on) is the price
