@@ -1040,7 +1040,7 @@ def pinouts(ctx):
 # (lead, 2026-11-18: "TI doc, no page" is how brain_board's TPS22965 pin 8 passed as GND).
 CITE_PAGE = os.environ.get("PCBFLOW_CITE_PAGE", "0") == "1"
 _CITE_LOC = re.compile(r"\b(pp?\.\s*\d|pages?\s+\d|table\s*\d|fig(ure|\.)?\s*\d|"
-                       r"s\d+(\.\d+)*\b|sections?\s*\d)|§\s*\d", re.I)
+                       r"s\d+(\.\d+)*\b|sections?\s*\d|sheets?\s*\d)|§\s*\d", re.I)
 # a pin whose name says it carries power or an output -- never on a ground net
 _SUPPLY_PIN = re.compile(r"^(V(IN|OUT|CC|DD|BUS|BAT|S|M|REG|BIAS|IO)\w*|P?VIN\w*|AVDD|DVDD|"
                          r"SW\d*|LX\d*|BOOT\d*|BST|\+V\w*|V\+|V5V?|V18|EXTVCC)$", re.I)
