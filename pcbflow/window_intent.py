@@ -19,7 +19,11 @@ over the part's own region; check the result with region_strays. Use it for plac
 """
 import argparse
 import json
+import math
 import os
+
+
+GROW_MM = 1.0
 
 
 def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix=("Y",),
@@ -63,6 +67,14 @@ def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix
             if not mine:
                 continue
             nm = "win%d" % k
+            # a freed part near the window's edge must still fit where it was: the region grows to
+            # cover each member's courtyard (as a circle) at its source position plus GROW_MM
+            # (W48: F204 sat 0.4 mm inside the edge, its courtyard past it -> NO ROOM)
+            for r in mine:
+                cy = parts[r].get("crtyd") or [[0.0, 0.0]]
+                rad = max(math.hypot(*v) for v in cy) + GROW_MM
+                xk, yk = pl[r][0] + 100.0, 100.0 - pl[r][1]
+                a, b, c, d = min(a, xk - rad), max(b, xk + rad), min(c, yk - rad), max(d, yk + rad)
             add.append(dict(kind="region", name=nm, poly=[[a - 100.0, 100.0 - c], [b - 100.0, 100.0 - c],
                                                           [b - 100.0, 100.0 - d], [a - 100.0, 100.0 - d]],
                             transient=True, why="window_intent re-seat window (KiCad %g-%g x %g-%g)" % (a, b, c, d),
