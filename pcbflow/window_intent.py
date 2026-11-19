@@ -12,7 +12,10 @@ Every placed part outside the windows gets a hard, transient "fixed" hold at its
 (transient: region_leaks does not count it as bound, see place_intent). Inside a window, parts with
 <= --small pads go free unless they touch a --keep-net or their ref starts with --keep-prefix; old
 "mR: held where mP0 put it" holds on such parts are released, since they pin the very cluster that
-fails. Use it for placement-list rounds: screen with place_flow --to-routability, then replays.
+fails. Each freed part is held IN ITS OWN WINDOW (a "win<k>" region + hard in_region; --no-confine
+drops that): unconfined, intent48's D201 left the ribbon corner for the MCU window 46 mm away and
+R84 went 22.6 mm. place_init keeps the last in_region rule for a part, so the window binding wins
+over the part's own region; check the result with region_strays. Use it for placement-list rounds: screen with place_flow --to-routability, then replays.
 """
 import argparse
 import json
@@ -21,7 +24,7 @@ import os
 
 def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix=("Y",),
           stem="output_board", why="window hold: source placement outside the re-seat windows",
-          by="window_intent"):
+          by="window_intent", confine=True):
     R = [r for r in base if not r.get("transient")]
     pl = json.load(open(os.path.join(src, stem + ".board.json")))["placements"]
     parts = json.load(open(os.path.join(src, stem + ".parts.json")))["parts"]
@@ -54,6 +57,18 @@ def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix
             continue
         add.append(dict(kind="fixed", ref=ref, xy=[x, y], rot=rot, hard=True, transient=True,
                         why=why, src=by))
+    if confine and free:
+        for k, (a, b, c, d) in enumerate(wins):
+            mine = [r for r in free if a <= pl[r][0] + 100.0 <= b and c <= 100.0 - pl[r][1] <= d]
+            if not mine:
+                continue
+            nm = "win%d" % k
+            add.append(dict(kind="region", name=nm, poly=[[a - 100.0, 100.0 - c], [b - 100.0, 100.0 - c],
+                                                          [b - 100.0, 100.0 - d], [a - 100.0, 100.0 - d]],
+                            transient=True, why="window_intent re-seat window (KiCad %g-%g x %g-%g)" % (a, b, c, d),
+                            src=by))
+            add.append(dict(kind="in_region", refs=mine, region=nm, hard=True, transient=True,
+                            why="freed by window_intent: re-seat inside its own window", src=by))
     return R + add, sorted(rel), sorted(free), len(held)
 
 
@@ -65,13 +80,15 @@ def main():
     ap.add_argument("--keep-net", action="append")
     ap.add_argument("--keep-prefix", action="append")
     ap.add_argument("--stem", default="output_board")
+    ap.add_argument("--no-confine", action="store_true")
     a = ap.parse_args()
     wins = [tuple(float(v) for v in w.split(",")) for w in a.win]
     rules, rel, free, nheld = build(json.load(open(a.base)), a.src, wins, a.small,
-                                    a.keep_net or ("OSC_IN", "OSC_OUT"), a.keep_prefix or ("Y",), a.stem)
+                                    a.keep_net or ("OSC_IN", "OSC_OUT"), a.keep_prefix or ("Y",), a.stem,
+                                    confine=not a.no_confine)
     json.dump(rules, open(a.out, "w"), indent=0)
     print("released mP0 holds:", " ".join(rel))
-    print("held already", nheld, "added holds", sum(1 for r in rules if r.get("transient")), "free", len(free))
+    print("held already", nheld, "added holds", sum(1 for r in rules if r.get("transient") and r["kind"] == "fixed"), "free", len(free))
     print("free:", " ".join(free))
 
 
