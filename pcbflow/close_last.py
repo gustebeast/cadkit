@@ -52,7 +52,6 @@ NET_SHARE_MIN_S = float(os.environ.get("CLOSE_LAST_NET_SHARE_MIN_S", "30"))
 # times is left open for this pass: a time share alone still lets it circle its slice.
 MAX_RESTORES = int(os.environ.get("CLOSE_LAST_MAX_RESTORES", "3"))
 _RESTORES = {}
-_TRIED = set()          # signatures of take-up tries already put back (PCBFLOW_CLOSE_NO_REPEAT)
 
 LAYERS = ("F.Cu", "In2.Cu", "B.Cu")
 WIDTH = 0.2                   # the board's own signal width: a QFN pad row is on 0.4
@@ -706,16 +705,6 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
         print("close_last: %s -- the way through crosses %d nets (%s), more than %d"
               % (net, len(nets), ", ".join(sorted(nets)), RIP_MAX))
         return board, 0
-    # ⚠ A DETERMINISTIC TRY REPEATED IS THE SAME FAILURE (brain_board mV59, 2026-11-19):
-    # +3V3D, NRST and BRAIN_EN each took up the same nets along the same path and were put
-    # back the same way, two or three times over. With PCBFLOW_CLOSE_NO_REPEAT=1 a try is
-    # keyed by what it would do -- the net, the path, what it takes up, which nets rejoin
-    # first and which are held -- and a try already put back is not made again.
-    sig = (net, tuple((L, tuple((round(x, 2), round(y, 2)) for x, y in pts)) for L, pts in res[0]),
-           tuple(sorted(nets)), tuple(first), tuple(sorted(stay)))
-    if os.environ.get("PCBFLOW_CLOSE_NO_REPEAT", "0") == "1" and sig in _TRIED:
-        print("close_last: %s -- the same try was already put back, left open" % net)
-        return board, 0
     print("close_last: %s -- taking up %s to get through" % (net, ", ".join(sorted(nets)) or "nothing"))
     shutil.copy(stem + ".kicad_pcb", stem + ".rip.kicad_pcb")
     rec = stem + ".closures.json"
@@ -733,7 +722,6 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
     # way through the fewest others, what it runs into taken up and queued -- until
     # RIP_TOTAL nets have moved; past that the board is put back.
     todo.sort(key=lambda p: (first.index(p[0]) if p[0] in first else len(first), len(p[1])))
-    led = todo[0][0] if todo else None      # the net rejoined first this try
     while todo and ok:
         B, anchors, wb = todo.pop(0)
         joined = {anchors[0][0]} if anchors else set()
@@ -781,7 +769,6 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
               % (net, ", ".join(sorted(moved)) or "nothing"))
         return board, 1
     print("close_last: %s -- putting the board back as it was" % net)
-    _TRIED.add(sig)
     shutil.copy(stem + ".rip.kicad_pcb", stem + ".kicad_pcb")
     os.remove(stem + ".rip.kicad_pcb")
     if had_rec:
@@ -797,13 +784,7 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
     # the net that would not join goes first next time, before the others take its room
     # (RR_8: SWCLK, joined last, found every way out filled by the three joined before it);
     # if it is already first it stays where it is and the way through is looked for again
-    # ⚠ PUTTING IT FIRST WHEN IT ALREADY WENT FIRST IS THE SAME TRY AGAIN (brain_board mV59,
-    # 2026-11-19): DATA_SEL would not rejoin round +3V3D; it sorted first already, so the
-    # "goes first" retry replayed the identical take-up, path and failure, and one of the
-    # MAX_RESTORES tries was spent on nothing. PCBFLOW_CLOSE_NO_REPEAT=1 skips that retry when
-    # the stuck net led, and goes straight to holding it in place (the `stay` retry).
-    _repeat = os.environ.get("PCBFLOW_CLOSE_NO_REPEAT", "0") == "1" and stuck == led
-    if stuck and stuck not in first and len(first) < 3 and _clock() < deadline and not _repeat:
+    if stuck and stuck not in first and len(first) < 3 and _clock() < deadline:
         return _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close_w,
                         deadline, stay, first + (stuck,), sc)
     if stuck and len(stay) < 4 and _clock() < deadline:
