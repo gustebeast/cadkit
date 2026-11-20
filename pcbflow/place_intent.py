@@ -1402,7 +1402,11 @@ def swap_plan(parts, pl, groups, max_parts=10, flip=()):
     """The channel swaps on pass-through parts that leave the fewest twisted pair hops
     (pair_twists), fewest swaps on a tie. Each swap is free in the netlist (identical channels)
     but must be carried into the netlist's generator. Returns (twisted before, twisted after,
-    [(ref, [(pin, pin)])])."""
+    [(ref, [(pin, pin)])]).
+    ⚠ THE TWISTED-HOP COUNT IS A HINT, NOT A SCORE (brain_board W48k, 2026-11-19): the plan's
+    FL3/FL4 winding swaps took the count 7 -> 3 and the paired seed-1 route came out worse
+    (2/0/98/32 vs 2/0/90/24; GADGET 6/9 vias, skew 30.7, new USBA / USBB_J fails). Route a
+    proposed swap against its control before carrying it into the netlist."""
     import copy
     gsets = [frozenset(g.get("nets") or ()) for g in groups if len(g.get("nets") or ()) == 2]
     cand = {}
