@@ -189,10 +189,11 @@ def _zone_point(board, net, layer, toward, inset=0.35):
 # mm2 piece of the PA_VBUS F.Cu pour that a neighbour had cut off from the 15-17 mm2 rest.
 # DRC named the island zone-to-zone at ONE point (50.19, 108.79) for both ends, the net has
 # no plane for _stitch_islands, so the search ran from a point to itself, laid nothing and
-# printed STRANDED every run. With CLOSE_ISLAND_RETARGET=1 such an end goes from the
+# printed STRANDED every run. Now such an end goes from the
 # island's own pad (or the island) to the nearest copper of the net OUTSIDE the island:
-# another piece of the pour, a via, a track end or a pad -- an ordinary closure.
-ISLAND_RETARGET = os.environ.get("CLOSE_ISLAND_RETARGET", "0") == "1"
+# another piece of the pour, a via, a track end or a pad -- an ordinary closure. A/B on
+# W48w seeds 1/2: seed 1 neutral (found PA_VBUS a path, put back for cutting PA_V5V), seed 2
+# 10 -> 9 (PB_VBUS_J closed over In2.Cu), nothing else changed.
 
 
 def _island_retarget(board, net, layer, p, inset=0.35):
@@ -942,7 +943,7 @@ def main(stem):
                     continue
                 print("close_last: %s -- still open after stitching: routing it" % net)
         # an island of the net's own pour that DRC named at one point (see _island_retarget)
-        if ISLAND_RETARGET and za and zb and abs(pa[0] - pb[0]) + abs(pa[1] - pb[1]) < 0.05:
+        if za and zb and abs(pa[0] - pb[0]) + abs(pa[1] - pb[1]) < 0.05:
             rt = _island_retarget(board, net, la, pa)
             if rt:
                 (la, pa), (lb, pb) = rt
