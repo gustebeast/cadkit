@@ -631,6 +631,9 @@ class Router(CoupledMixin):
 
     SEED_JITTER = 0.15               # OWNROUTE_SEED: round-one order, each net's span scaled by 1 +- this
     RELAX_AFTER = 10                 # rounds a layer-held pair may share before it is relaxed (4 relaxed USB mid-negotiation, 11-08)
+    # TRIED AND REJECTED 2026-11-20: relaxing such a pair AS A PAIR (mate follows its leader's layer
+    # changes, ROUTER_PAIR_RELAX_LOCK) -- brain_board W48k seed 1 2 -> 16 unconnected, seed 2 3 -> 17,
+    # GADGET still open. Do not retry the lockstep relax.
     FILL_MARGIN = 0.15               # a plane-join via's pad this far inside the fill's edge
     PAD_OWN_JOIN = os.environ.get("OWNROUTE_PAD_OWN_JOIN", "1") == "1"   # build_nets: an SMD plane pad gets its own stub + via
     PLANE_JOIN_MM = (2.0, 6.0)       # a plane join looks this near its piece first (then everywhere)
@@ -652,11 +655,6 @@ class Router(CoupledMixin):
     NO_SHORTS_COVER = os.environ.get("ROUTER_NO_SHORTS_COVER", "1") == "1"   # see _no_shorts
     RIP_MATE_LAND = os.environ.get("ROUTER_RIP_MATE_LAND", "1") == "1"       # see _rip
     PAIR_LOCKSTEP = os.environ.get("ROUTER_PAIR_LOCKSTEP", "0") == "1"       # see _route_in
-    # ROUTER_PAIR_RELAX_LOCK=1 (flag, off; brain_board GADGET, 2026-11-19): the lockstep rule ONLY
-    # for a same_layer pair that hit the RELAX_AFTER fallback -- it goes free as a PAIR (the mate
-    # changes layer where its leader does) instead of each rail on any layer. PAIR_LOCKSTEP put
-    # every relaxed pair under it and cost mV54 25 unconnected against 3; this is the narrow form.
-    PAIR_RELAX_LOCK = os.environ.get("ROUTER_PAIR_RELAX_LOCK", "0") == "1"
     LOCKSTEP_MM = float(os.environ.get("ROUTER_LOCKSTEP_MM", "1.0"))
     # ROUTER_LOCKSTEP_FINISH=1: the lockstep rule only while the pairs are finished
     # (_finish_pairs / _fallback_pairs), after negotiation has closed the board -- the parity
@@ -956,8 +954,7 @@ class Router(CoupledMixin):
         # on layer k only within LOCKSTEP_MM of its leader's copper on k (so it changes layer
         # where the leader does: mated vias), any layer within MATE_LAND_MM of its own lands
         # (the fan-out); the leader keeps the freedom the relax gave it.
-        if ((self.PAIR_LOCKSTEP or getattr(self, "_lock_finish", False)
-             or (self.PAIR_RELAX_LOCK and getattr(net, "relax_lock", False)))
+        if ((self.PAIR_LOCKSTEP or getattr(self, "_lock_finish", False))
                 and net.relaxed and net.same_layer and net.partner is not None
                 and net.partner.paths and not net.partner.failed):
             lead = np.zeros((L, h, w), bool)
@@ -3715,14 +3712,10 @@ class Router(CoupledMixin):
                         for x in (net, net.partner) + tuple(o for o in self.nets if o.partner is net):
                             if x is not None and not x.relaxed:
                                 x.relaxed = True
-                                lock = self.PAIR_RELAX_LOCK and net.same_layer
-                                if lock:
-                                    x.relax_lock = True
                                 where = self._where(x)
                                 self.log("  %s: kept to its layers it still shares space "
-                                         "after %d rounds%s -- routing it on any layer%s"
-                                         % (x.name, net.stuck, where,
-                                            " AS A PAIR (mate follows its leader's layer changes)" if lock else ""))
+                                         "after %d rounds%s -- routing it on any layer"
+                                         % (x.name, net.stuck, where))
                 else:
                     net.stuck = 0
             nfail = sum(n.failed for n in self.nets)
