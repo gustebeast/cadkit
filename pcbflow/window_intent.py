@@ -26,9 +26,32 @@ import os
 GROW_MM = 1.0
 
 
+class FreedOutsideRegions(ValueError):
+    """A window freed a part bound to a region the round did not name (a held cluster)."""
+
+
+def _inpoly(x, y, poly):
+    inside, n = False, len(poly)
+    for i in range(n):
+        (x1, y1), (x2, y2) = poly[i], poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def _holds_win(poly, wins):
+    """Does a region polygon (intent frame) contain a window's (KiCad box) centre? Not mere
+    overlap: W49k's window met the moved boost region by 2.3 mm, which named it by accident."""
+    return any(_inpoly((a + b) / 2.0 - 100.0, 100.0 - (c + d) / 2.0, poly) for a, b, c, d in wins)
+
+
 def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix=("Y",),
           stem="output_board", why="window hold: source placement outside the re-seat windows",
-          by="window_intent", confine=True, keepouts=()):
+          by="window_intent", confine=True, keepouts=(), regions=None):
+    """regions: the regions this round may free parts from (None: every region holding a
+    window's centre). A freed part bound to any other region raises FreedOutsideRegions -- the self-check
+    for a held cluster pulled into a window (W49k, 2026-11-19: the boost cluster moved +17.7 in
+    the base still had its OLD seats inside the window, and nine of its parts were freed)."""
     R = [r for r in base if not r.get("transient")]
     pl = json.load(open(os.path.join(src, stem + ".board.json")))["placements"]
     parts = json.load(open(os.path.join(src, stem + ".parts.json")))["parts"]
@@ -48,8 +71,16 @@ def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix
         return (inwin(x, y) and pads.get(ref, 99) <= small and not (nets.get(ref, set()) & keep_nets)
                 and not ref.startswith(tuple(keep_prefix)))
 
+    # ⚠ RELEASE BY THE HOLD'S OWN SEAT, NOT THE SOURCE'S (W49k, 2026-11-19): a base that moves
+    # held parts (the widened board's boost cluster, +17.7) still has their OLD seats in the
+    # source placement; judged there, a cluster that left the window was released into it.
+    def releasable(r):
+        x, y = r.get("xy") or pl[r["ref"]][:2]
+        ref = r["ref"]
+        return (inwin(x, y) and pads.get(ref, 99) <= small and not (nets.get(ref, set()) & keep_nets)
+                and not ref.startswith(tuple(keep_prefix)))
     rel = {r["ref"] for r in R if r["kind"] == "fixed" and r.get("ref") in pl
-           and str(r.get("why", "")).startswith("mR: held where mP0 put it") and freeable(r["ref"])}
+           and str(r.get("why", "")).startswith("mR: held where mP0 put it") and releasable(r)}
     R = [r for r in R if not (r["kind"] == "fixed" and r.get("ref") in rel)]
     held = {r["ref"] for r in R if r["kind"] in ("fixed", "pin", "panel") and r.get("ref")}
     free, add = [], []
@@ -100,6 +131,18 @@ def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix
                         **({"except": inside} if inside else {}), transient=True,
                         why="window_intent keep-out %d (KiCad %g-%g x %g-%g): no freed part here" % (k, a, b, c, d),
                         src=by))
+    # SELF-CHECK: every freed part must belong to a region the round names (or no region)
+    bound = {}
+    for r in R:
+        if r["kind"] == "in_region":
+            for ref in r.get("refs") or ():
+                bound[ref] = r.get("region")
+    polys = {r.get("name"): r.get("poly") or [] for r in R if r["kind"] == "region"}
+    ok = set(regions) if regions is not None else {n for n, pg in polys.items() if pg and _holds_win(pg, wins)}
+    bad = sorted("%s (region %s)" % (ref, bound[ref]) for ref in free if bound.get(ref) and bound[ref] not in ok)
+    if bad:
+        raise FreedOutsideRegions("window freed %d part(s) bound to regions it does not name (%s): %s"
+                                  % (len(bad), ", ".join(sorted(ok)) or "none", "; ".join(bad)))
     return R + add, sorted(rel), sorted(free), len(held)
 
 
@@ -113,12 +156,15 @@ def main():
     ap.add_argument("--stem", default="output_board")
     ap.add_argument("--no-confine", action="store_true")
     ap.add_argument("--keepout", action="append", default=[], help="x0,x1,y0,y1 (KiCad): no freed part inside")
+    ap.add_argument("--region", action="append", help="a region this round may free parts from "
+                    "(default: every region holding a window's centre); a freed part of any other stops the build")
     a = ap.parse_args()
     wins = [tuple(float(v) for v in w.split(",")) for w in a.win]
     rules, rel, free, nheld = build(json.load(open(a.base)), a.src, wins, a.small,
                                     a.keep_net or ("OSC_IN", "OSC_OUT"), a.keep_prefix or ("Y",), a.stem,
                                     confine=not a.no_confine,
-                                    keepouts=[tuple(float(v) for v in w.split(",")) for w in a.keepout])
+                                    keepouts=[tuple(float(v) for v in w.split(",")) for w in a.keepout],
+                                    regions=a.region)
     json.dump(rules, open(a.out, "w"), indent=0)
     print("released mP0 holds:", " ".join(rel))
     print("held already", nheld, "added holds", sum(1 for r in rules if r.get("transient") and r["kind"] == "fixed"), "free", len(free))
