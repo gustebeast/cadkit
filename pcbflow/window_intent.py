@@ -160,7 +160,13 @@ def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix
                     else:
                         print("window_intent: window %d misses region %s entirely -- %s bound to the window "
                               "alone" % (k, reg, " ".join(refs)))
+                # held parts inside the window are not ITS members: a window that takes in a held
+                # connector (W49k CM5: J201) made region_leaks claim it for the window and stop
+                seat = {r_["ref"]: r_["xy"] for r_ in R + add if r_["kind"] == "fixed" and r_.get("xy")}
+                inside = sorted(r_ for r_, (x_, y_) in seat.items()
+                                if a <= x_ + 100.0 <= b and c <= 100.0 - y_ <= d)
                 add.append(dict(kind="region", name=nm, poly=poly, transient=True,
+                                **({"free": inside} if inside else {}),
                                 why="window_intent re-seat window (KiCad %g-%g x %g-%g)%s"
                                     % (a, b, c, d, " within region %s" % reg if nm != "win%d" % k else ""),
                                 src=by))
