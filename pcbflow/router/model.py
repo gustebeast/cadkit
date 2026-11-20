@@ -98,9 +98,18 @@ class Model:
             w = power_width(pp, q, at)
             need[pp["net"]] = max(need.get(pp["net"], 0.0), w)
         widths = notes.get("net_widths", {}) or {}
+        # ⚠ THE 1.0 mm CAP IS A DEFAULT, NOT A LAW (brain_board ws1, 2026-11-20): with it, a
+        # 6.5 A rail that IPC sizes at 4 mm was drawn at 1.0 and the widepath gate failed 29 of
+        # 48 power paths. A board that wants its power drawn at full width says so in
+        # notes["power_w_max"] (and keeps those nets on outer copper, notes["net_layers"]).
+        _wmax = float(notes.get("power_w_max", POWER_W_MAX))
+        # notes["net_layers"] = {net: [layer, ...]}: the only layers that net may be routed on,
+        # HARD -- never relaxed (negotiate.Net.layers_hard). The brain keeps every power_paths
+        # net off its 0.5 oz inner layers, where IPC asks 5.2x the outer width.
+        self.net_layers = dict(notes.get("net_layers") or {})
         self.width = {}
         for n in names:
-            w = max(default_w, min(POWER_W_MAX, need.get(n, 0.0)))
+            w = max(default_w, min(_wmax, need.get(n, 0.0)))
             self.width[n] = float(widths.get(n, w))
         # ⚠ A POWER NET'S VIA CARRIES ITS CURRENT (brain_board mV0, 2026-11-16) --
         # OWNROUTE_POWER_VIA_SIZE=1 while measured. Every layer change was one 0.3 mm via, a

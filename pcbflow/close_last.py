@@ -103,6 +103,17 @@ _REQ = None                    # (required_width_mm, quality notes)
 WP_RES = float(os.environ.get("CLOSE_POUR_GUARD_RES", "0.025"))
 _CU = (("F", "F.Cu"), ("I1", "In1.Cu"), ("I2", "In2.Cu"), ("B", "B.Cu"))
 _SCALE = {}                    # inner copper -> outer-equivalent width (power_specs.specs)
+# notes["net_layers"] = {net: [layer, ...]}: the router keeps these nets to those layers
+# (router.model.net_layers, hard), and a closure must not undo it -- the brain bans its
+# power_paths nets from the 0.5 oz inner layers. An end already on another layer keeps it.
+_NET_LAYERS = {}
+
+
+def _lays(net, layers, *ends):
+    keep = _NET_LAYERS.get(net)
+    if not keep:
+        return layers
+    return [L for L in layers if L in keep or L in ends]
 
 
 def _pour_guard(m, force=False):
@@ -966,7 +977,7 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
         for (l1, p1), (l2, p2), step in ends:
             if _clock() > deadline:
                 return None
-            r = RS.maze3d(hard, layers, p1, l1, p2, l2, w=w, step=step, reach=REACH,
+            r = RS.maze3d(hard, _lays(net, layers, l1, l2), p1, l1, p2, l2, w=w, step=step, reach=REACH,
                           soft=soft, soft_cost=sc)
             if r is not None:
                 return r
@@ -1070,7 +1081,7 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
             for step in (RS.MAZE_STEP, 0.05):
                 if _clock() > deadline:
                     break
-                r2 = RS.maze3d(mb, layers, a[2], a[1], b[2], b[1], w=wb, step=step, reach=REACH)
+                r2 = RS.maze3d(mb, _lays(B, layers, a[1], b[1]), a[2], a[1], b[2], b[1], w=wb, step=step, reach=REACH)
                 if r2 is not None:
                     break
             if r2 is None and _clock() > deadline:
@@ -1192,6 +1203,7 @@ def main(stem):
         from quality import required_width_mm as _req_w
         _qn = _notes.get("quality") or {}
     layers = [L for L in LAYERS if L in have and L not in plane]
+    _NET_LAYERS.update({n: set(v) for n, v in (_notes.get("net_layers") or {}).items()})
     made, stitched = 0, set()
     # ⚠ THE SEARCH HAS A CLOCK (optical, 2026-10-05). Ten open nets on a 188 mm board took
     # this file past an hour, silently, on a route whose real fault was a placement that
@@ -1339,7 +1351,7 @@ def main(stem):
                 # the clock again: one net's pairings can outlast the whole budget
                 if _clock() > _end:
                     break
-                res = RS.maze3d(model, layers, pa, la, pb, lb, w=width, step=step,
+                res = RS.maze3d(model, _lays(net, layers, la, lb), pa, la, pb, lb, w=width, step=step,
                                 reach=REACH)
                 if res is not None:
                     break
@@ -1394,7 +1406,7 @@ def main(stem):
                     for (la, pa), (lb, pb), step in tries:
                         if _clock() > _end:
                             break
-                        res = RS.maze3d(model, layers, pa, la, pb, lb, w=width, step=step, reach=REACH)
+                        res = RS.maze3d(model, _lays(net, layers, la, lb), pa, la, pb, lb, w=width, step=step, reach=REACH)
                         if res is not None:
                             break
                 if res is None:
