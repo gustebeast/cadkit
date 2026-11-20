@@ -39,6 +39,33 @@ def _inpoly(x, y, poly):
     return inside
 
 
+def _clip(poly, x0, x1, y0, y1):
+    """poly (intent frame) clipped to the box x0..x1, y0..y1 (Sutherland-Hodgman: the clip box
+    is convex, so an L-shaped region clips correctly)."""
+    def edge(pts, inside, cut):
+        out = []
+        for i, q in enumerate(pts):
+            p_ = pts[i - 1]
+            if inside(q):
+                if not inside(p_):
+                    out.append(cut(p_, q))
+                out.append(q)
+            elif inside(p_):
+                out.append(cut(p_, q))
+        return out
+    def at_x(xv):
+        return lambda p_, q: (xv, p_[1] + (q[1] - p_[1]) * (xv - p_[0]) / (q[0] - p_[0]))
+    def at_y(yv):
+        return lambda p_, q: (p_[0] + (q[0] - p_[0]) * (yv - p_[1]) / (q[1] - p_[1]), yv)
+    pts = [tuple(v) for v in poly]
+    for inside, cut in ((lambda q: q[0] >= x0, at_x(x0)), (lambda q: q[0] <= x1, at_x(x1)),
+                        (lambda q: q[1] >= y0, at_y(y0)), (lambda q: q[1] <= y1, at_y(y1))):
+        pts = edge(pts, inside, cut)
+        if not pts:
+            return []
+    return [[round(x, 3), round(y, 3)] for x, y in pts]
+
+
 def _holds_win(poly, wins):
     """Does a region polygon (intent frame) contain a window's (KiCad box) centre? Not mere
     overlap: W49k's window met the moved boost region by 2.3 mm, which named it by accident."""
@@ -92,12 +119,20 @@ def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix
             continue
         add.append(dict(kind="fixed", ref=ref, xy=[x, y], rot=rot, hard=True, transient=True,
                         why=why, src=by))
+    # each freed part stays inside its OWN region too (lead 2026-11-19, W49k round 2: a window
+    # straddling power / compute frees both, but a compute part may re-seat only inside compute):
+    # it is bound to its window clipped to its region; unbound parts get the window alone
+    bound0 = {}
+    for r in R:
+        if r["kind"] == "in_region":
+            for ref in r.get("refs") or ():
+                bound0[ref] = r.get("region")
+    rpoly = {r.get("name"): r.get("poly") for r in R if r["kind"] == "region"}
     if confine and free:
         for k, (a, b, c, d) in enumerate(wins):
             mine = [r for r in free if a <= pl[r][0] + 100.0 <= b and c <= 100.0 - pl[r][1] <= d]
             if not mine:
                 continue
-            nm = "win%d" % k
             # a freed part near the window's edge must still fit where it was: the region grows to
             # cover each member's courtyard (as a circle) at its source position plus GROW_MM
             # (W48: F204 sat 0.4 mm inside the edge, its courtyard past it -> NO ROOM)
@@ -106,12 +141,26 @@ def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix
                 rad = max(math.hypot(*v) for v in cy) + GROW_MM
                 xk, yk = pl[r][0] + 100.0, 100.0 - pl[r][1]
                 a, b, c, d = min(a, xk - rad), max(b, xk + rad), min(c, yk - rad), max(d, yk + rad)
-            add.append(dict(kind="region", name=nm, poly=[[a - 100.0, 100.0 - c], [b - 100.0, 100.0 - c],
-                                                          [b - 100.0, 100.0 - d], [a - 100.0, 100.0 - d]],
-                            transient=True, why="window_intent re-seat window (KiCad %g-%g x %g-%g)" % (a, b, c, d),
-                            src=by))
-            add.append(dict(kind="in_region", refs=mine, region=nm, hard=True, transient=True,
-                            why="freed by window_intent: re-seat inside its own window", src=by))
+            box = [[a - 100.0, 100.0 - c], [b - 100.0, 100.0 - c], [b - 100.0, 100.0 - d], [a - 100.0, 100.0 - d]]
+            groups = {}
+            for r in mine:
+                groups.setdefault(bound0.get(r) if rpoly.get(bound0.get(r)) else None, []).append(r)
+            for reg, refs in sorted(groups.items(), key=lambda kv: str(kv[0])):
+                poly, nm = box, "win%d" % k
+                if reg is not None:
+                    cl = _clip(rpoly[reg], a - 100.0, b - 100.0, 100.0 - d, 100.0 - c)
+                    if len(cl) >= 3:
+                        poly, nm = cl, "win%d_%s" % (k, reg)
+                    else:
+                        print("window_intent: window %d misses region %s entirely -- %s bound to the window "
+                              "alone" % (k, reg, " ".join(refs)))
+                add.append(dict(kind="region", name=nm, poly=poly, transient=True,
+                                why="window_intent re-seat window (KiCad %g-%g x %g-%g)%s"
+                                    % (a, b, c, d, " within region %s" % reg if nm != "win%d" % k else ""),
+                                src=by))
+                add.append(dict(kind="in_region", refs=refs, region=nm, hard=True, transient=True,
+                                why="freed by window_intent: re-seat inside its own window%s"
+                                    % (" and its own region" if nm != "win%d" % k else ""), src=by))
     # --keepout: a box no FREED part may sit in (held parts keep their spot: they are the
     # "except" list). For a power path a window must not crowd -- W48 freed C322 into the
     # 3 A +24V_LED run F203.2 -> J240.9 and quality A1 found it pinched to 0.65 of 1.37 mm.
