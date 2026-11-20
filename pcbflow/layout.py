@@ -2245,6 +2245,41 @@ def repair_plane_orphans(board, notes, probe_mm=12.0, max_items=24):
                     break
                 if done:
                     break
+            if not done and os.environ.get("PCBFLOW_STRAND_VIA2", "0") == "1":
+                # ⚠ OFF THE CENTRELINE, THROUGH OTHER NETS' FILL, AND AS MANY AS THE CURRENT
+                # NEEDS (brain_board W48w seed 1, 2026-11-20). _via_on_piece found nothing for
+                # two pieces a via closes clean: D201.1's VIN_BRAIN stub (every site "hit" the
+                # In1 GND plane's fill -- which any through via does until the refill cuts its
+                # antipad) and R217's GND piece (the clean site, 84.00,103.80, is beside the
+                # track, not on its centreline). And a power stub took one 0.6/0.3 via however
+                # wide it was: D201.1's is 1.78-2.15 mm against a 0.67 mm barrel. Here a site
+                # only has to overlap a piece track, other nets' FILL does not refuse it, and a
+                # net the board gives a width or a current gets ceil(narrowest piece track /
+                # barrel) vias (narrowest piece track) -- or none, saying it cannot carry it.
+                _uu = piece.get(t.m_Uuid.AsString(), {t.m_Uuid.AsString()})
+                _wide = set((notes.get("net_widths") or {}).keys()) | {
+                    pp["net"] for pp in ((notes.get("quality") or {}).get("power_paths") or ())}
+                # the piece's NARROWEST track: what reaches the vias can be no more than it
+                # carries (power_vias' "narrower side"; D201.1's stub is 2.15 mm then 1.78 to the pad)
+                _pw = min([pcbnew.ToMM(x.GetWidth()) for x in board.GetTracks()
+                           if x.GetClass() == "PCB_TRACK" and x.m_Uuid.AsString() in _uu] or [0.2])
+                _n = max(1, math.ceil(_pw / (math.pi * 0.3 * 25.0 / 35.0) - 1e-6)) if net in _wide else 1
+                pvs = _vias_on_piece(board, net, _uu, zs, _n)
+                if len(pvs) >= _n:
+                    for pv in pvs[:_n]:
+                        v = pcbnew.PCB_VIA(board)
+                        v.SetPosition(pv)
+                        v.SetWidth(pcbnew.FromMM(0.6))
+                        v.SetDrill(pcbnew.FromMM(0.3))
+                        v.SetNet(t.GetNet())
+                        board.Add(v)
+                        laid += 1
+                    done = True
+                    print("      reconnected %s by %d via(s) down to its fill (%s)" % (
+                        net, _n, ", ".join("%.2f,%.2f" % (pcbnew.ToMM(q.x), pcbnew.ToMM(q.y)) for q in pvs[:_n])))
+                elif pvs or _n > 1:
+                    print("      ⚠ %s piece CAN'T CARRY: its %.2f mm track wants %d via(s), %d fit" % (
+                        net, _pw, _n, len(pvs)))
             if not done and os.environ.get("PCBFLOW_STRAND_VIA", "1") == "1":
                 # ⚠ DOWN, NOT ACROSS (brain_board mV57a, 2026-11-18): a 12-track F.Cu GND
                 # island at R217/Q215 had no clear stub sideways to any plane copper, yet a
@@ -2338,6 +2373,97 @@ def _via_on_piece(board, net, uuids, zs, via_d=0.6, drill=0.3, step_mm=0.05):
             if _fits(pt, t.GetLayer()):
                 return pt
     return None
+
+
+def _vias_on_piece(board, net, uuids, zs, n, via_d=0.6, drill=0.3, step_mm=0.05):
+    """Up to `n` through-via sites, each overlapping one of the piece's tracks by >= 0.15 mm,
+    clear of every other net's tracks and pads on every copper layer (min clearance) and of
+    every hole (hole-to-hole, the new ones too), landing in the net's own fill on a layer the
+    track is not on. Other nets' FILL is not an obstacle: the refill cuts round the via.
+    Sites nearest a track centreline first."""
+    tracks = [t for t in board.GetTracks()
+              if t.GetClass() == "PCB_TRACK" and t.m_Uuid.AsString() in uuids]
+    if not tracks:
+        return []
+    ds = board.GetDesignSettings()
+    clr = ds.m_MinClearance
+    h2h = getattr(ds, "m_HoleToHoleMin", 0) or pcbnew.FromMM(0.25)
+    r = pcbnew.FromMM(via_d / 2.0)
+    pad = r + clr + pcbnew.FromMM(1.0)
+    x0 = min(min(t.GetStart().x, t.GetEnd().x) for t in tracks) - pad
+    x1 = max(max(t.GetStart().x, t.GetEnd().x) for t in tracks) + pad
+    y0 = min(min(t.GetStart().y, t.GetEnd().y) for t in tracks) - pad
+    y1 = max(max(t.GetStart().y, t.GetEnd().y) for t in tracks) + pad
+
+    def _near(o):
+        bb = o.GetBoundingBox()
+        return not (bb.GetRight() < x0 or bb.GetLeft() > x1 or bb.GetBottom() < y0 or bb.GetTop() > y1)
+    cu = list(board.GetEnabledLayers().CuStack())
+    others = [(o, L, o.GetEffectiveShape(L)) for o in board.GetTracks()
+              if o.GetNetname() != net and _near(o) for L in cu if o.IsOnLayer(L)]
+    others += [(pd, L, pd.GetEffectiveShape(L)) for m in board.GetFootprints() for pd in m.Pads()
+               if pd.GetNetname() != net and _near(pd) for L in cu if pd.IsOnLayer(L)]
+    holes = [(o.GetPosition(), o.GetDrillValue()) for o in board.GetTracks()
+             if o.GetClass() == "PCB_VIA" and _near(o)]
+    holes += [(pd.GetPosition(), max(pd.GetDrillSizeX(), pd.GetDrillSizeY()))
+              for m in board.GetFootprints() for pd in m.Pads() if pd.GetDrillSizeX() > 0 and _near(pd)]
+    # no via HOLE in an SMD land of ANY net, its own included: DRC passes a same-net via in a
+    # pad, quality A12/A14 do not (solder wicks down the open hole) -- the first site this found
+    # for R217's GND piece had its hole in U41.2
+    lands = [(pd, L, pd.GetEffectiveShape(L)) for m in board.GetFootprints() for pd in m.Pads()
+             if pd.GetDrillSizeX() == 0 and _near(pd) for L in cu if pd.IsOnLayer(L)]
+    own = [(z, l) for z in zs for l in z.GetLayerSet().CuStack()]
+    dr = pcbnew.FromMM(drill)
+    ring = (dr / 2.0 + r) / 2.0
+    step = pcbnew.FromMM(step_mm)
+    cands = []
+    for t in tracks:
+        a, e = t.GetStart(), t.GetEnd()
+        reach = t.GetWidth() / 2 + r - pcbnew.FromMM(0.15)
+        seg = pcbnew.SEG(a, e)
+        xs = range(int(min(a.x, e.x) - reach), int(max(a.x, e.x) + reach) + 1, step)
+        ys = range(int(min(a.y, e.y) - reach), int(max(a.y, e.y) + reach) + 1, step)
+        for x in xs:
+            for y in ys:
+                pt = pcbnew.VECTOR2I(x, y)
+                d = seg.Distance(pt)
+                if d <= reach:
+                    cands.append((d, x, y, t.GetLayer()))
+    cands.sort()
+    got = []
+    seen = set()
+    for d, x, y, tl in cands:
+        if (x, y) in seen:
+            continue
+        seen.add((x, y))
+        pt = pcbnew.VECTOR2I(x, y)
+        if any((hp - pt).EuclideanNorm() < dr / 2.0 + hd / 2.0 + h2h for hp, hd in holes):
+            continue
+        if any((g - pt).EuclideanNorm() < dr + h2h for g in got):
+            continue
+        circ = pcbnew.SHAPE_CIRCLE(pt, r)
+        if any(sh.Collide(circ, clr) for _o, _L, sh in others):
+            continue
+        # quality's test is the HOLE in the land (pad.HitTest(pos, drill/2)); a ring that only
+        # touches a land is allowed there, so the hole is kept 0.05 mm clear of every land
+        hole = pcbnew.SHAPE_CIRCLE(pt, int(dr / 2))
+        if any(sh.Collide(hole, pcbnew.FromMM(0.05)) for _o, _L, sh in lands):
+            continue
+        landed = False
+        for z, L in own:
+            if L == tl:
+                continue
+            fp = z.GetFilledPolysList(L)
+            hit = sum(1 for k in range(16) if fp.Collide(pcbnew.VECTOR2I(
+                int(pt.x + ring * math.cos(k * math.pi / 8)), int(pt.y + ring * math.sin(k * math.pi / 8)))))
+            if hit / 16.0 >= VIA_CONTACT_MIN:
+                landed = True
+                break
+        if landed:
+            got.append(pt)
+            if len(got) >= n:
+                break
+    return got
 
 
 def via_plane_contact(via, poly):

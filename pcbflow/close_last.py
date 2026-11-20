@@ -54,6 +54,30 @@ NET_SHARE_MIN_S = float(os.environ.get("CLOSE_LAST_NET_SHARE_MIN_S", "30"))
 # times is left open for this pass: a time share alone still lets it circle its slice.
 MAX_RESTORES = int(os.environ.get("CLOSE_LAST_MAX_RESTORES", "3"))
 _RESTORES = {}
+# ⚠ A VIA TAKEN UP JOINED A PIECE ON EVERY LAYER IT TOUCHED (brain_board W48w seed 1,
+# 2026-11-20). PA_VBUS's rip took up PA_V5V's via at (47.49, 108.45), where an In2 run and a
+# B.Cu run of PA_V5V met. _pieces anchored the via on the FIRST padded piece it touched and
+# stopped, so the B.Cu piece was never queued to join again: the rip said "PA_V5V joining it
+# again" and left PA_V5V open. finish then saw 5 unconnected before and after, and put the
+# whole close_last pass back -- PA_VBUS's real closure with it. CLOSE_VIA_ANCHORS=1 anchors a
+# taken-up via on each padded piece it touched (flag while A/B'd).
+VIA_ANCHORS = os.environ.get("CLOSE_VIA_ANCHORS", "0") == "1"
+# and CLOSE_RIP_VERIFY=1 asks the board itself before a rip is kept: KiCad's unconnected
+# count, the nets the rip touched refilled, must be lower than before the rip, or that rip
+# alone is put back -- a wrong "joined" in close_last's own model then costs one net, not the
+# pass (flag while A/B'd).
+RIP_VERIFY = os.environ.get("CLOSE_RIP_VERIFY", "0") == "1"
+STAY_ROOT = os.environ.get("CLOSE_STAY_ROOT", "0") == "1"      # see _rip_one
+# ⚠ A NET THAT CARRIES STATED CURRENT IS NEVER CLOSED NARROWER THAN THAT CURRENT NEEDS
+# (brain_board W48w seed 1, 2026-11-20). PA_VBUS is FL1.4 -> R70.1 at 5 A in the board's
+# quality.power_paths (R70 is port A's 5 mR sense resistor). Its pour island at R70.1 was
+# "closed" with 3.2 mm of 0.2 mm track -- IPC-2221 asks ~2.8 mm at 5 A -- and the unconnected
+# count went down while quality's count stayed level (the open FAIL became a choke FAIL):
+# connected on paper, a fuse in practice. With CLOSE_POWER_GUARD=1 a power-path net's width
+# ladder stops at quality.required_width_mm(amps) on an outer layer, the rip-up (which lays
+# at signal width) is skipped for it, and it is left open saying it cannot carry the current
+# -- an open the board must fix in its copper, not a thin closure that hides it (flag while A/B'd).
+POWER_GUARD = os.environ.get("CLOSE_POWER_GUARD", "0") == "1"
 
 LAYERS = ("F.Cu", "In2.Cu", "B.Cu")
 WIDTH = 0.2                   # the board's own signal width: a QFN pad row is on 0.4
@@ -269,6 +293,19 @@ def _open_count(board, net):
     caller compares counts before and after."""
     try:
         stable_fill.fill(board, [z for z in board.Zones() if z.GetNetname() == net])
+        board.BuildConnectivity()
+        try:
+            return board.GetConnectivity().GetUnconnectedCount(False)
+        except TypeError:
+            return board.GetConnectivity().GetUnconnectedCount()
+    except Exception:
+        return None
+
+
+def _count(board, nets):
+    """KiCad's unconnected count with the zones of `nets` refilled first (None on failure)."""
+    try:
+        stable_fill.fill(board, [z for z in board.Zones() if z.GetNetname() in nets])
         board.BuildConnectivity()
         try:
             return board.GetConnectivity().GetUnconnectedCount(False)
@@ -637,9 +674,11 @@ def _pieces(board, B, rip, layers, layer_id):
             continue
         pts = ([(None, mm(t.GetPosition()))] if t.GetClass() == "PCB_VIA"
                else [(t.GetLayerName(), mm(t.GetStart())), (t.GetLayerName(), mm(t.GetEnd()))])
-        for L, p in pts:
+        for L0, p in pts:
+            seen = set()
             for i, nd in enumerate(nodes):
-                if find(i) in padded and on(nd, L, p):
+                if find(i) in padded and on(nd, L0, p) and find(i) not in seen:
+                    L = L0
                     if L is None:               # a ripped via: its kept neighbour's layer
                         if nd[0] == "p":
                             L = "F.Cu" if nd[1].IsOnLayer(pcbnew.F_Cu) else "B.Cu"
@@ -648,12 +687,14 @@ def _pieces(board, B, rip, layers, layer_id):
                             L = Ls[0] if Ls else None
                     if L in layers:
                         anchors.append((find(i), L, p))
-                    break
+                        seen.add(find(i))
+                    if L0 is not None or not VIA_ANCHORS:
+                        break
     return anchors, stubs
 
 
 def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close_w, deadline,
-             stay=frozenset(), first=(), sc=1.0):
+             stay=frozenset(), first=(), sc=1.0, nw=None):
     """No path for `net`: find the path that crosses the fewest other nets' copper, take up
     what it runs into, lay `net`, and join each net taken up again round it. Returns
     (board, 1) on success, or the board as it was and 0.
@@ -777,16 +818,18 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
     if _clock() > deadline:
         print("close_last: %s -- out of time before the way through was looked for" % net)
         return board, 0
-    res = search(model, tries, WIDTH)
+    W_ = nw or WIDTH            # a power net (CLOSE_POWER_GUARD) is laid at the width its current needs
+    res = search(model, tries, W_)
     if res is None:
         print("close_last: %s -- no path even through other nets' track" % net)
         return board, 0
-    rip, nets = hits(res, WIDTH)
+    rip, nets = hits(res, W_)
     if len(nets) > RIP_MAX:
         print("close_last: %s -- the way through crosses %d nets (%s), more than %d"
               % (net, len(nets), ", ".join(sorted(nets)), RIP_MAX))
         return board, 0
     print("close_last: %s -- taking up %s to get through" % (net, ", ".join(sorted(nets)) or "nothing"))
+    root_of = {n: n for n in nets}      # each net taken up -> the net the path itself crossed
     shutil.copy(stem + ".kicad_pcb", stem + ".rip.kicad_pcb")
     rec = stem + ".closures.json"
     had_rec = os.path.isfile(rec)
@@ -794,7 +837,7 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
         shutil.copy(rec, rec + ".rip")
     todo = take_up(rip, nets)
     ok, stuck = True, None
-    if too_long(net, _lay(board, stem, net, res, WIDTH, layer_id, named, gap), gap):
+    if too_long(net, _lay(board, stem, net, res, W_, layer_id, named, gap), gap):
         print("close_last: %s -- the way through is longer than A23 allows" % net)
         ok = False
     # ⚠ A NET TAKEN UP MAY ITSELF BE WALLED IN BY THE NEW ONE (output_panel RR_8, 2026-11-08):
@@ -834,6 +877,8 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
                     break
                 print("close_last: %s -- taking up %s to join again"
                       % (B, ", ".join(sorted(more[1])) or "nothing"))
+                for n_ in more[1]:
+                    root_of.setdefault(n_, root_of.get(B, B))
                 todo += take_up(*more)
             g = math.hypot(a[2][0] - b[2][0], a[2][1] - b[2][1])
             if too_long(B, _lay(board, stem, B, r2, wb, layer_id, ((a[1], a[2]), (b[1], b[2])), g), g):
@@ -841,6 +886,14 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
                 stuck, ok = B, False
                 break
             joined.add(b[0])
+    if ok and RIP_VERIFY:
+        zs = {net} | set(moved)
+        after = _count(board, zs)
+        before = _count(pcbnew.LoadBoard(stem + ".rip.kicad_pcb"), zs)
+        if after is not None and before is not None and after >= before:
+            print("close_last: %s -- the board says %d unconnected after taking up %s, %d before: "
+                  "not joined" % (net, after, ", ".join(sorted(moved)), before))
+            ok = False
     if ok:
         board.Save(stem + ".kicad_pcb")
         os.remove(stem + ".rip.kicad_pcb")
@@ -862,15 +915,27 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
     if MAX_RESTORES and _RESTORES[net] >= MAX_RESTORES:
         print("close_last: %s -- put back %d times, left open this pass" % (net, _RESTORES[net]))
         return board, 0
+    # ⚠ KEEP THE ROOT CLEAR, NOT THE LEAF (brain_board W48w seed 1, 2026-11-20; flag
+    # CLOSE_STAY_ROOT, off until its A/B). GND's way through crossed OPT_FAULT_N; OPT_FAULT_N's
+    # rejoin moved EN_LEV and PDA_SDA, and PDA_SDA would not join. Putting PDA_SDA first replayed
+    # the same three moves exactly, and the cap was hit before the way through itself was ever
+    # changed. The net to keep clear is the one the path crossed that started the chain.
+    if STAY_ROOT and stuck and root_of.get(stuck, stuck) != stuck and len(stay) < 4 and _clock() < deadline:
+        root = root_of[stuck]
+        if root not in stay:
+            print("close_last: %s -- %s would not join; trying a way that leaves %s (which moved it) alone"
+                  % (net, stuck, root))
+            return _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close_w,
+                            deadline, stay | {root}, first, sc, nw=nw)
     # the net that would not join goes first next time, before the others take its room
     # (RR_8: SWCLK, joined last, found every way out filled by the three joined before it);
     # if it is already first it stays where it is and the way through is looked for again
     if stuck and stuck not in first and len(first) < 3 and _clock() < deadline:
         return _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close_w,
-                        deadline, stay, first + (stuck,), sc)
+                        deadline, stay, first + (stuck,), sc, nw=nw)
     if stuck and len(stay) < 4 and _clock() < deadline:
         return _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close_w,
-                        deadline, stay | {stuck}, first, sc)
+                        deadline, stay | {stuck}, first, sc, nw=nw)
     return board, 0
 
 
@@ -905,6 +970,12 @@ def main(stem):
     # {net: mm} asks for a width; if no path exists at it the search falls back to WIDTH
     # and SAYS SO, because an open net is still worse than a thin one.
     close_w = _notes.get("close_widths", {}) or {}
+    amps_of = {}
+    for _p in ((_notes.get("quality") or {}).get("power_paths") or ()):
+        amps_of[_p["net"]] = max(amps_of.get(_p["net"], 0.0), float(_p.get("amps", 0) or 0))
+    if POWER_GUARD and amps_of:
+        from quality import required_width_mm as _req_w
+        _qn = _notes.get("quality") or {}
     layers = [L for L in LAYERS if L in have and L not in plane]
     made, stitched = 0, set()
     # ⚠ THE SEARCH HAS A CLOCK (optical, 2026-10-05). Ten open nets on a 188 mm board took
@@ -1041,6 +1112,13 @@ def main(stem):
             _ladder.append(round((want_w + WIDTH) / 2.0, 2))
         if want_w > WIDTH:
             _ladder.append(WIDTH)
+        _need = 0.0
+        if POWER_GUARD and amps_of.get(net):
+            _need = round(_req_w(amps_of[net], "F.Cu", _qn), 2)
+            if _need <= WIDTH:          # signal width already carries it: no guard
+                _need = 0.0
+            else:
+                _ladder = [w_ for w_ in sorted(set(_ladder + [_need]), reverse=True) if w_ >= _need]
         for _i, width in enumerate(_ladder):
             for (la, pa), (lb, pb), step in tries:
                 # the clock again: one net's pairings can outlast the whole budget
@@ -1052,12 +1130,26 @@ def main(stem):
                     break
             if res is not None:
                 break
-            if width > WIDTH:
+            if width > WIDTH and _i + 1 < len(_ladder):
                 print("close_last: %s -- no path at %.2f mm, trying %.2f"
                       % (net, width, _ladder[_i + 1]))
         if res is None:
             print("close_last: %s -- no path between (%.2f, %.2f) and (%.2f, %.2f)"
                   % (net, pa[0], pa[1], pb[0], pb[1]))
+            if _need:
+                # the rip-up at the width the current needs: take up the signal nets in the way
+                # and join them again round it (PA_VBUS: PA_VOUT_SNS and PA_V5V cut the pour's
+                # neck to R70.1) -- never a signal-width closure
+                ok = 0
+                if _clock() < _end and not (MAX_RESTORES and _RESTORES.get(net, 0) >= MAX_RESTORES):
+                    board, ok = _rip_one(board, stem, net, model, layers, layer_id, named, gap,
+                                         tries[:4] + tries[-2:], close_w, _end, nw=_need)
+                made += ok
+                if not ok:
+                    print("close_last: %s -- CAN'T CARRY: %.1f A wants %.2f mm and no path is that "
+                          "wide, even taking others up; left open (fix the copper, not a thin "
+                          "closure)" % (net, amps_of[net], _need))
+                continue
             if _clock() < _end:
                 # then a way that keeps clear of other nets' track wherever it can: a longer
                 # one that takes up less leaves the nets taken up more room to join again
