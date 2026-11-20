@@ -10,7 +10,10 @@ Replaces a fixed "at most N routes" rule. Before launching CMD it waits until
 where a running job is owed (its need - what it uses now), so a job that has not ramped up
 yet still holds its share. `need` defaults to the largest RAM peak recorded for KIND (x1.15),
 or 4 GB before any record exists. `margin` is what stays free for everything else on the
-machine (viewer, browser, KiCad, builds): 6 GB from 08:00 to 22:00, 3 GB at night.
+machine (viewer, browser, KiCad, builds): by day (08:00-22:00) max(6 GB, the recorded
+peak of a full CAD build x1.15) -- builds start ungated whenever an MR lands, so one may
+begin after a route was admitted -- and 3 GB at night. Record a build peak once with
+    memgate.py --name build --need 0 --margin 0 -- <the build command>
 
 CMD and every process it starts run inside one Windows job object that
   * caps their total COMMITTED memory at --cap GB (default: 2x the largest commit peak
@@ -180,7 +183,12 @@ def owed(jobs):
 
 
 def default_margin():
-    return 6.0 if 8 <= time.localtime().tm_hour < 22 else 3.0
+    """By day, room for one ungated full CAD build to start after we admit (11-17: 4 routes
+    + a build ran the machine out of RAM): max(6 GB, recorded build peak x1.15). Night 3 GB."""
+    if not 8 <= time.localtime().tm_hour < 22:
+        return 3.0
+    h = [r["peak_ram_gb"] for r in history("build") if r["rc"] == 0][-8:]
+    return max(6.0, round(max(h) * NEED_FACTOR, 1)) if h else 6.0
 
 
 def history(kind):
