@@ -1,4 +1,10 @@
-"""rasterpath.py GERBER_DIR BOARD RES_MM "NAME:LAYERS@x,y>LAYERS@x,y:amps" ...
+"""rasterpath.py GERBER_DIR BOARD RES_MM --specs SPECS.json      (the pre-order gate)
+   rasterpath.py GERBER_DIR BOARD RES_MM "NAME:LAYERS@x,y>LAYERS@x,y:amps" ...   (one-off points)
+
+--specs takes power_specs.py's JSON (every quality.power_paths entry: both ends as the part's
+pads on the net, the width the current needs, inner layers scaled to outer-equivalent) and
+prints PASS / WARN / FAIL per path from widepath.judge -- the model is described there. Exit 1
+on any FAIL.
 
 Widest (maximin) copper path between two points on ORDERED gerbers, no nets needed.
 Each copper layer is rasterised exactly as fabbed (traces, flashes, pour regions); layers
@@ -22,13 +28,17 @@ import os
 import re
 import sys
 
+import json
+
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy import ndimage
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import widepath  # noqa: E402  (the shared core: close_last's CLOSE_POUR_GUARD=2 judges with it too)
 
 GD, NAME, RES = sys.argv[1], sys.argv[2], float(sys.argv[3])
 FILES = {"F": "F_Cu.gtl", "I1": "In1_Cu.g1", "I2": "In2_Cu.g2", "B": "B_Cu.gbl"}
-PLATING = 25.0 / 35.0
+PLATING = widepath.PLATING
 
 
 def macro_poly(name, params, macros):
@@ -152,7 +162,7 @@ W, H = int((x1 - x0) / RES) + 1, int((y1 - y0) / RES) + 1
 px = lambda x, y: ((x - x0) / RES, (y1 - y) / RES)
 print("%s: %d x %d px at %.3f mm, %d plated holes" % (NAME, W, H, RES, len(holes)), flush=True)
 
-width = {}
+masks = {}
 for k, ops in layers.items():
     im = Image.new("1", (W, H), 0)
     d = ImageDraw.Draw(im)
@@ -176,126 +186,51 @@ for k, ops in layers.items():
                 else:
                     (a, b), (c, e), w = sh[1], sh[2], sh[3]
                     d.line([px(fx + a, fy + b), px(fx + c, fy + e)], fill=1, width=max(1, int(round(w / RES))))
-    cu = np.array(im, dtype=bool)
-    for (hx, hy, hd) in holes:       # the drilled hole itself is not copper in the plane
-        cx, cy = px(hx, hy)
-    width[k] = (2.0 * ndimage.distance_transform_edt(cu) * RES).astype(np.float32)
-    print("  %s rasterised: %.1f %% copper" % (k, 100.0 * cu.mean()), flush=True)
+    # a drilled hole stays copper in the plane: its barrel is copper all round it (widepath)
+    masks[k] = np.array(im, dtype=bool)
+    print("  %s rasterised: %.1f %% copper" % (k, 100.0 * masks[k].mean()), flush=True)
 
-hole_px = [(int(round(px(hx, hy)[0])), int(round(px(hx, hy)[1])), math.pi * hd * PLATING, hx, hy) for hx, hy, hd in holes]
-
-
-def joined(t, A, B):
-    lab = {}
-    for k, w in width.items():
-        lab[k], _ = ndimage.label(w >= t)
-    up = {}
-
-    def f(a):
-        up.setdefault(a, a)
-        while up[a] != a:
-            up[a] = up[up[a]]
-            a = up[a]
-        return a
-    for (cx, cy, barrel, _hx, _hy) in hole_px:
-        if barrel < t or not (0 <= cx < W and 0 <= cy < H):
-            continue
-        on = [(k, int(lab[k][cy, cx])) for k in lab if lab[k][cy, cx]]
-        for i in range(1, len(on)):
-            up[f(on[0])] = f(on[i])
-    def seeds(P):
-        out = []
-        for k in P[0]:
-            cx, cy = px(*P[1])
-            cx, cy = int(round(cx)), int(round(cy))
-            if lab[k][cy, cx]:
-                out.append(f((k, int(lab[k][cy, cx]))))
-        return set(out)
-    return bool(seeds(A) & seeds(B)), lab
+hole_px = [(px(hx, hy)[0], px(hx, hy)[1], math.pi * hd * PLATING) for hx, hy, hd in holes]
 
 
 def layerset(s):
     return re.findall(r"I1|I2|F|B", s)
 
 
-def comp_mask(t, P):
-    """Per layer, the >= t component(s) holding P, grown through plated holes (barrel >= t)."""
-    ok, lab = joined(t, P, P)
-    up = {}
-    def f(a):
-        up.setdefault(a, a)
-        while up[a] != a:
-            up[a] = up[up[a]]
-            a = up[a]
-        return a
-    for (cx, cy, barrel, _hx, _hy) in hole_px:
-        if barrel < t or not (0 <= cx < W and 0 <= cy < H):
-            continue
-        on = [(k, int(lab[k][cy, cx])) for k in lab if lab[k][cy, cx]]
-        for i in range(1, len(on)):
-            up[f(on[0])] = f(on[i])
-    roots = set()
-    for k in P[0]:
-        cx, cy = px(*P[1])
-        v = int(lab[k][int(round(cy)), int(round(cx))])
-        if v:
-            roots.add(f((k, v)))
-    masks = {}
-    for k in lab:
-        ids = [v for v in range(1, int(lab[k].max()) + 1) if (k, v) in up and f((k, v)) in roots] if up else []
-        for v in range(1, 1):
-            pass
-        own = set(ids)
-        for kk in P[0]:
-            if kk == k:
-                cx, cy = px(*P[1])
-                v = int(lab[k][int(round(cy)), int(round(cx))])
-                if v and f((k, v)) in roots:
-                    own.add(v)
-        masks[k] = np.isin(lab[k], list(own)) if own else np.zeros(lab[k].shape, bool)
-    return masks
+if sys.argv[4] == "--specs":
+    data = json.load(open(sys.argv[5], encoding="utf-8"))
+    width = widepath.widths(masks, RES)
+    for k, f in (data.get("scale") or {}).items():
+        if k in width and f != 1.0:
+            width[k] *= f            # inner copper as outer-equivalent width
+    shape = next(iter(width.values())).shape
+    # KiCad y runs down the board, gerber y up: a board point (x, y) is gerber (x, -y)
+    gpx = lambda q: px(q[0], -q[1])
+    n = {"PASS": 0, "WARN": 0, "FAIL": 0}
+    for sp in data["specs"]:
+        A = widepath.end_masks(shape, {k: [[gpx(q) for q in p] for p in ps] for k, ps in sp["a"].items()})
+        B = widepath.end_masks(shape, {k: [[gpx(q) for q in p] for p in ps] for k, ps in sp["b"].items()})
+        r = widepath.judge(width, hole_px, A, B, RES, sp["need"])
+        n[r["verdict"]] += 1
+        print("%s %-44s %5.2f A  %.2f mm (wants %.2f)  neck %s" % (
+            r["verdict"], sp["name"], sp["amps"], r["width"], sp["need"],
+            "%.2f mm" % r["neck"] if r["neck"] != float("inf") else "-"), flush=True)
+    print("rasterpath: %d FAIL, %d WARN, %d PASS of %d power paths" % (n["FAIL"], n["WARN"], n["PASS"], len(data["specs"])))
+    sys.stdout.flush()
+    os._exit(1 if n["FAIL"] else 0)
 
-
+width = widepath.widths(masks, RES)
 for spec in sys.argv[4:]:
     nm, ab, amps = spec.split(":")
     a, b = ab.split(">")
     la, pa = a.split("@"); lb, pb = b.split("@")
-    A = (layerset(la), tuple(map(float, pa.split(","))))
-    B = (layerset(lb), tuple(map(float, pb.split(","))))
-    if not joined(RES, A, B)[0]:
-        print("== %s: A and B are NOT joined at all (check the points)" % nm, flush=True)
-        continue
-    lo, hi = RES, 12.0
-    while hi - lo > RES / 2:
-        mid = (lo + hi) / 2
-        if joined(mid, A, B)[0]:
-            lo = mid
-        else:
-            hi = mid
-    # the cut: at just above the bottleneck A and B fall apart; the narrow band between their two
-    # components, nearest both, is where the path pinches
-    up_t = lo + RES
-    mA, mB = comp_mask(up_t, A), comp_mask(up_t, B)
-    best = None
-    for k, w in width.items():
-        band = (w >= lo) & (w < up_t + RES)
-        if not band.any() or not (mA[k].any() and mB[k].any()):
-            continue
-        dA = ndimage.distance_transform_edt(~mA[k]); dB = ndimage.distance_transform_edt(~mB[k])
-        score = np.where(band, dA + dB, np.inf)
-        j = int(np.argmin(score))
-        if np.isfinite(score.flat[j]) and (best is None or score.flat[j] < best[0]):
-            yy, xx = divmod(j, W)
-            # length of the pinch: the band pixels within the gap between the two sides
-            gap = band & (dA + dB <= score.flat[j] + 2)
-            lab_g, _ = ndimage.label(gap)
-            run = lab_g == lab_g[yy, xx]
-            ys_, xs_ = np.nonzero(run)
-            L = math.hypot((xs_.max() - xs_.min()), (ys_.max() - ys_.min())) * RES if len(xs_) else 0.0
-            best = (score.flat[j], k, x0 + xx * RES, y1 - yy * RES, L)
-    if best:
-        print("== %s (%s A): bottleneck %.2f mm on %s at gerber (%.2f, %.2f), pinch ~%.1f mm long" % (nm, amps, lo, best[1], best[2], best[3], best[4]), flush=True)
-    else:
-        print("== %s (%s A): bottleneck %.2f mm (in a plated hole -- a via barrel, or not located)" % (nm, amps, lo), flush=True)
+    pa, pb = tuple(map(float, pa.split(","))), tuple(map(float, pb.split(",")))
+    A = {k: np.zeros(next(iter(width.values())).shape, bool) for k in layerset(la)}
+    B = {k: np.zeros(next(iter(width.values())).shape, bool) for k in layerset(lb)}
+    for E, p in ((A, pa), (B, pb)):
+        cx, cy = px(*p)
+        for k in E:
+            E[k][int(round(cy)), int(round(cx))] = True
+    print("== %s (%s A): bottleneck %.2f mm" % (nm, amps, widepath.bottleneck(width, hole_px, A, B, RES)), flush=True)
 sys.stdout.flush()
 os._exit(0)
