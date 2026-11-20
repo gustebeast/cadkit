@@ -20,7 +20,8 @@ different brain_board.py revisions differed by 12 on A4 alone. When the runs' ne
 differ (ignoring tstamps, the (source ...) path and SKiDL tags) OR their board.json
 "quality" blocks differ (the citations A4 reads live there, not in the netlist: W48k and
 W48w had identical netlists and still differed by 11 on A4), both are dropped from every
-row, and the header says so.
+row, and the header says so. A3 inside quality is verify's line count again, so the
+judged quality carries the (group, rule) count in its place.
 """
 from __future__ import annotations
 
@@ -99,9 +100,12 @@ def main(dirs):
     rows = [judge(d) for d in dirs]
     differ = len({r["net"] for r in rows}) > 1
     for r in rows:
+        # A3 is verify.py's FAIL lines again (the same 1-vs-9 artefact): swap in the
+        # (group, rule) count, so quality and verify judge the pairs alike
         r["q_judged"] = (None if r["quality"] is None else
                          r["quality"] - (sum(r["quality_rules"].get(a, 0) for a in SOURCE_RULES)
-                                         if differ else 0))
+                                         if differ else 0)
+                         - r["quality_rules"].get("A3", 0) + r["verify"])
     print("design sources (netlist + board.json quality notes) %s -- quality judged %s" % (
         "DIFFER" if differ else "identical",
         "WITHOUT %s" % "/".join(SOURCE_RULES) if differ else "on every rule"))
