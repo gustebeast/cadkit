@@ -74,7 +74,7 @@ def _holds_win(poly, wins):
 
 def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix=("Y",),
           stem="output_board", why="window hold: source placement outside the re-seat windows",
-          by="window_intent", confine=True, keepouts=(), regions=None):
+          by="window_intent", confine=True, keepouts=(), regions=None, force=()):
     """regions: the regions this round may free parts from (None: every region holding a
     window's centre). A freed part bound to any other region raises FreedOutsideRegions -- the self-check
     for a held cluster pulled into a window (W49k, 2026-11-19: the boost cluster moved +17.7 in
@@ -93,8 +93,12 @@ def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix
         xk, yk = x + 100.0, 100.0 - y
         return any(a <= xk <= b and c <= yk <= d for a, b, c, d in wins)
 
+    force = set(force)          # freed whatever their size (a moved keep-out displaced them: W49k CM5)
+
     def freeable(ref):
         x, y = pl[ref][:2]
+        if ref in force:
+            return inwin(x, y)
         return (inwin(x, y) and pads.get(ref, 99) <= small and not (nets.get(ref, set()) & keep_nets)
                 and not ref.startswith(tuple(keep_prefix)))
 
@@ -104,6 +108,8 @@ def build(base, src, wins, small=8, keep_nets=("OSC_IN", "OSC_OUT"), keep_prefix
     def releasable(r):
         x, y = r.get("xy") or pl[r["ref"]][:2]
         ref = r["ref"]
+        if ref in force:
+            return inwin(x, y)
         return (inwin(x, y) and pads.get(ref, 99) <= small and not (nets.get(ref, set()) & keep_nets)
                 and not ref.startswith(tuple(keep_prefix)))
     rel = {r["ref"] for r in R if r["kind"] == "fixed" and r.get("ref") in pl
@@ -205,6 +211,8 @@ def main():
     ap.add_argument("--stem", default="output_board")
     ap.add_argument("--no-confine", action="store_true")
     ap.add_argument("--keepout", action="append", default=[], help="x0,x1,y0,y1 (KiCad): no freed part inside")
+    ap.add_argument("--free", action="append", default=[], help="a ref freed whatever its pad count "
+                    "(it must sit in a window); comma lists allowed")
     ap.add_argument("--region", action="append", help="a region this round may free parts from "
                     "(default: every region holding a window's centre); a freed part of any other stops the build")
     a = ap.parse_args()
@@ -213,7 +221,7 @@ def main():
                                     a.keep_net or ("OSC_IN", "OSC_OUT"), a.keep_prefix or ("Y",), a.stem,
                                     confine=not a.no_confine,
                                     keepouts=[tuple(float(v) for v in w.split(",")) for w in a.keepout],
-                                    regions=a.region)
+                                    regions=a.region, force=[x for v in a.free for x in v.split(",") if x])
     json.dump(rules, open(a.out, "w"), indent=0)
     print("released mP0 holds:", " ".join(rel))
     print("held already", nheld, "added holds", sum(1 for r in rules if r.get("transient") and r["kind"] == "fixed"), "free", len(free))
