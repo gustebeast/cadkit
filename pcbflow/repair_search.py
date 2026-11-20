@@ -713,6 +713,14 @@ class _Index:
             for a, b in zip(pts, pts[1:] + pts[:1]):
                 self._put(min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]),
                           ("seg", a[0], a[1], b[0], b[1], 0.0))
+        # walls a caller adds for THIS search only (close_last's CLOSE_POUR_GUARD: a power
+        # pour's outline). In-plane cells only -- via_ok never sees them, so a via may still
+        # pass through the pour as a clearance hole while no track crosses its edge.
+        for g_ in getattr(board, "guard", ()):
+            if g_["layer"] == layer:
+                self._put(min(g_["x1"], g_["x2"]), min(g_["y1"], g_["y2"]),
+                          max(g_["x1"], g_["x2"]), max(g_["y1"], g_["y2"]),
+                          ("seg", g_["x1"], g_["y1"], g_["x2"], g_["y2"], g_["half"]))
 
     def _put(self, x0, y0, x1, y1, item):
         c = self.CELL

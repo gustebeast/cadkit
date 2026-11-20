@@ -67,7 +67,6 @@ VIA_ANCHORS = os.environ.get("CLOSE_VIA_ANCHORS", "0") == "1"
 # alone is put back -- a wrong "joined" in close_last's own model then costs one net, not the
 # pass (flag while A/B'd).
 RIP_VERIFY = os.environ.get("CLOSE_RIP_VERIFY", "0") == "1"
-STAY_ROOT = os.environ.get("CLOSE_STAY_ROOT", "0") == "1"      # see _rip_one
 # ⚠ A NET THAT CARRIES STATED CURRENT IS NEVER CLOSED NARROWER THAN THAT CURRENT NEEDS
 # (brain_board W48w seed 1, 2026-11-20). PA_VBUS is FL1.4 -> R70.1 at 5 A in the board's
 # quality.power_paths (R70 is port A's 5 mR sense resistor). Its pour island at R70.1 was
@@ -78,6 +77,35 @@ STAY_ROOT = os.environ.get("CLOSE_STAY_ROOT", "0") == "1"      # see _rip_one
 # at signal width) is skipped for it, and it is left open saying it cannot carry the current
 # -- an open the board must fix in its copper, not a thin closure that hides it (flag while A/B'd).
 POWER_GUARD = os.environ.get("CLOSE_POWER_GUARD", "0") == "1"
+# ⚠ ANOTHER NET'S CLOSURE MUST NOT CUT A POWER POUR (brain_board W48w seed 1, 2026-11-20).
+# Pours are not obstacles to the search (repair_search.track_ok says why: the fill retreats
+# round whatever is laid). For a power pour that retreat IS the damage: with PA_VOUT_SNS's
+# F.Cu crossing and PA_V5V's via taken out of the PA_VBUS neck, the fill reached R70.1 in one
+# 20.7 mm2 piece -- and close_last joined PA_VOUT_SNS again straight back across the neck
+# (F.Cu 48.59,107.90 -> 47.99,107.90), cutting R70.1 off again. With CLOSE_POUR_GUARD=1 the
+# FILLED pours of every quality.power_paths net are walls, at their zone clearance, to every
+# other net's search, so a closure goes round a power pour or under it, never through it
+# (flag while A/B'd).
+POUR_GUARD = os.environ.get("CLOSE_POUR_GUARD", "0") == "1"
+_GUARD_NETS = set()
+
+
+def _pour_guard(m):
+    """Add the power pours' outlines to model `m` as in-plane walls (repair_search._Index
+    reads m.guard; via_ok does not, so a via may still pass through a pour as a clearance
+    hole), wide enough that a track's centre keeps w/2 + zone clearance off them."""
+    if not (POUR_GUARD and _GUARD_NETS):
+        return m
+    add = []
+    for z in m.zones:
+        if z["net"] not in _GUARD_NETS or z["net"] == m.net:
+            continue
+        h = max(z.get("clear") or 0.0, m.zone_clear) - RS.RULE_CLEAR
+        pts = z["pts"]
+        for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
+            add.append(dict(x1=ax, y1=ay, x2=bx, y2=by, layer=z["layer"], half=h))
+    m.guard = add
+    return m
 
 LAYERS = ("F.Cu", "In2.Cu", "B.Cu")
 WIDTH = 0.2                   # the board's own signal width: a QFN pad row is on 0.4
@@ -829,7 +857,6 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
               % (net, len(nets), ", ".join(sorted(nets)), RIP_MAX))
         return board, 0
     print("close_last: %s -- taking up %s to get through" % (net, ", ".join(sorted(nets)) or "nothing"))
-    root_of = {n: n for n in nets}      # each net taken up -> the net the path itself crossed
     shutil.copy(stem + ".kicad_pcb", stem + ".rip.kicad_pcb")
     rec = stem + ".closures.json"
     had_rec = os.path.isfile(rec)
@@ -851,7 +878,7 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
         joined = {anchors[0][0]} if anchors else set()
         while any(a[0] not in joined for a in anchors):
             board.Save(stem + ".kicad_pcb")
-            mb = RS.Board(stem, B)
+            mb = _pour_guard(RS.Board(stem, B))
             a, b = min(((a, b) for a in anchors if a[0] in joined for b in anchors
                         if b[0] not in joined),
                        key=lambda ab: math.hypot(ab[0][2][0] - ab[1][2][0], ab[0][2][1] - ab[1][2][1]))
@@ -877,8 +904,6 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
                     break
                 print("close_last: %s -- taking up %s to join again"
                       % (B, ", ".join(sorted(more[1])) or "nothing"))
-                for n_ in more[1]:
-                    root_of.setdefault(n_, root_of.get(B, B))
                 todo += take_up(*more)
             g = math.hypot(a[2][0] - b[2][0], a[2][1] - b[2][1])
             if too_long(B, _lay(board, stem, B, r2, wb, layer_id, ((a[1], a[2]), (b[1], b[2])), g), g):
@@ -915,18 +940,6 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
     if MAX_RESTORES and _RESTORES[net] >= MAX_RESTORES:
         print("close_last: %s -- put back %d times, left open this pass" % (net, _RESTORES[net]))
         return board, 0
-    # ⚠ KEEP THE ROOT CLEAR, NOT THE LEAF (brain_board W48w seed 1, 2026-11-20; flag
-    # CLOSE_STAY_ROOT, off until its A/B). GND's way through crossed OPT_FAULT_N; OPT_FAULT_N's
-    # rejoin moved EN_LEV and PDA_SDA, and PDA_SDA would not join. Putting PDA_SDA first replayed
-    # the same three moves exactly, and the cap was hit before the way through itself was ever
-    # changed. The net to keep clear is the one the path crossed that started the chain.
-    if STAY_ROOT and stuck and root_of.get(stuck, stuck) != stuck and len(stay) < 4 and _clock() < deadline:
-        root = root_of[stuck]
-        if root not in stay:
-            print("close_last: %s -- %s would not join; trying a way that leaves %s (which moved it) alone"
-                  % (net, stuck, root))
-            return _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close_w,
-                            deadline, stay | {root}, first, sc, nw=nw)
     # the net that would not join goes first next time, before the others take its room
     # (RR_8: SWCLK, joined last, found every way out filled by the three joined before it);
     # if it is already first it stays where it is and the way through is looked for again
@@ -973,6 +986,7 @@ def main(stem):
     amps_of = {}
     for _p in ((_notes.get("quality") or {}).get("power_paths") or ()):
         amps_of[_p["net"]] = max(amps_of.get(_p["net"], 0.0), float(_p.get("amps", 0) or 0))
+    _GUARD_NETS.update(n for n, a in amps_of.items() if a > 0)
     if POWER_GUARD and amps_of:
         from quality import required_width_mm as _req_w
         _qn = _notes.get("quality") or {}
@@ -1051,7 +1065,7 @@ def main(stem):
             continue
         # a fresh model per net: the copper laid for the previous one is an obstacle now
         board.Save(stem + ".kicad_pcb")
-        model = RS.Board(stem, net)
+        model = _pour_guard(RS.Board(stem, net))
         # ⚠ NO VIA IN A SMALL SOLDERED PAD OF THE NET'S OWN (output_panel PWR_GND,
         # 2026-10-04). Same-net copper is free ground to the search, so it changed layer
         # in the middle of a SOD-523 land -- quality A12's hard finding, "solder wicks down
