@@ -2061,12 +2061,26 @@ def _path_clear(board, a, z, net, layer, w, step_mm=0.1):
         return not (bb.GetRight() < x0 or bb.GetLeft() > x1 or bb.GetBottom() < y0 or bb.GetTop() > y1)
     others = [o for o in others if _near(o)]
     pads = [pd for pd in pads if _near(pd)]
+    # ⚠ A STUB MAY NOT CROSS ANOTHER NET'S FROZEN BAND (brain_board rPS_e2, 2026-11-21): the
+    # plane reconnect laid an 11.8 mm +24V stub straight over VIN_SW's frozen F.Cu band and the
+    # refill cut it -- VIN_SW OPEN on a board whose pregate read WARN 2.57. The band's OUTLINE is
+    # the wall (its fill may not be poured yet), kept off by half the stub plus the zone's own
+    # clearance -- the router's rule (router.model frozen_d).
+    frz = []
+    for zn in board.Zones():
+        if zn.GetIsRuleArea() or zn.GetZoneName() != "frozen" or zn.GetNetname() == net or not zn.IsOnLayer(layer):
+            continue
+        zc = zn.GetLocalClearance()
+        zc = zc.value() if hasattr(zc, "value") else zc
+        frz.append((zn.Outline(), int(w / 2 + (zc or pcbnew.FromMM(0.5)))))
     for i in range(n + 1):
         p = pcbnew.VECTOR2I(int(a.x + (z.x - a.x) * i / n),
                             int(a.y + (z.y - a.y) * i / n))
         if any(o.HitTest(p, acc) for o in others):
             return False
         if any(pd.HitTest(p, acc) for pd in pads):
+            return False
+        if any(ol.Contains(p) or ol.Collide(p, r_) for ol, r_ in frz):
             return False
     return True
 
@@ -6703,6 +6717,20 @@ def build(stem):
         # a pour fragmented by 153 parts it fills to exactly ZERO square millimetres,
         # and a zone that filled to nothing looks in the file just like one that
         # filled fine.
+        # ⚠ A FROZEN BAND OUTRANKS EVERY POUR THAT IS NOT ONE (brain_board rPS_fg2, 2026-11-21).
+        # Priorities come from the intent, and nothing tied them to the wall: +24V's "whole" pour
+        # (11) sat over VIN_BRAIN's F.Cu band (9) and VIN_SW's (8). Unrouted, +24V's copper there
+        # was an unconnected island, so island removal dropped it and the pregate read the band
+        # whole; the route connected it, it filled at 11 and took 10.8 of the band's 27.7 mm2,
+        # with no foreign track or via anywhere near. A frozen band is a wall, a whole pour only
+        # a price: every frozen band (lobes included) goes above the highest non-frozen pour,
+        # keeping the frozen bands' order among themselves.
+        _fz = [z_ for z_ in board.Zones() if not z_.GetIsRuleArea() and z_.GetZoneName() == "frozen"]
+        if _fz:
+            _top = max((z_.GetAssignedPriority() for z_ in board.Zones()
+                        if not z_.GetIsRuleArea() and z_.GetZoneName() != "frozen"), default=0)
+            for z_ in _fz:
+                z_.SetAssignedPriority(z_.GetAssignedPriority() + _top + 1)
         board.BuildConnectivity()
         stable_fill.fill(board, board.Zones())
         _check_stitches_landed(board, notes)
