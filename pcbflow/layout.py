@@ -6439,7 +6439,8 @@ def build(stem):
         _add_zone(board, nets_by_name[net_name], layer, inset,
                   *notes["outline_mm"], poly=poly, priority=prio,
                   clearance=notes.get("zone_clearance"),
-                  name=("whole" if z.get("whole") else "frozen" if z.get("frozen") else None)
+                  # "frozen" before "whole": a frozen band is a wall, a whole pour only a price
+                  name=("frozen" if z.get("frozen") else "whole" if z.get("whole") else None)
                   if isinstance(z, dict) else None)
     if notes.get("zones"):
         # ⚠ BUILD THE CONNECTIVITY GRAPH FIRST. A board assembled by script has none --
