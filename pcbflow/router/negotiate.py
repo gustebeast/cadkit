@@ -1138,6 +1138,15 @@ class Router(CoupledMixin):
             # a frozen power band is a wall to every other net (model.frozen_net)
             fz = m.frozen_net[sl]
             fz_ban = (fz != 0) & (fz != nid)
+            vz_ban = None
+            if getattr(m, "frozen_d", None) is not None:
+                # grown by the foreign copper's reach (model.frozen_d): a track's half width,
+                # a via's radius, plus the band's own zone clearance
+                fd_, fn_ = m.frozen_d[sl], m.frozen_nn[sl]
+                zc_ = m.frozen_zclr[fn_]
+                foreign = (fn_ != 0) & (fn_ != nid)
+                fz_ban = fz_ban | (foreign & (fd_ < net.width / 2.0 + zc_))
+                vz_ban = (foreign & (fd_ < m.via_d / 2.0 + zc_)).any(axis=0)
             cell[fz_ban] = np.inf
         else:
             fz_ban = None
@@ -1183,6 +1192,8 @@ class Router(CoupledMixin):
         vcell = np.where(vlegal, (1.0 + hv) * (1.0 + pf * occv), np.inf).astype(np.float32)
         if fz_ban is not None:
             vcell[fz_ban.any(axis=0)] = np.inf       # a via is on every layer, the band's too
+            if vz_ban is not None:
+                vcell[vz_ban] = np.inf
         if walls:
             for o in walls:
                 if o is net or not o.n_v:

@@ -336,6 +336,31 @@ class Model:
                 sub = self.frozen_net[lid[L_], i0:i1, j0:j1]
                 sub[_in_poly(X, Y, pts)] = nid
         self.frozen_any = bool(self.frozen_net.any())
+        # ⚠ THE WALL STARTS AT THE BAND'S EDGE PLUS THE FOREIGN COPPER'S REACH (brain_board
+        # rPS_e3, 2026-11-21): walled at cell centres only, a +24V_RIB via sat ON +5V_SW's
+        # band edge -- its 0.3 radius plus the zone's 0.5 clearance knocked 0.8 mm out of a
+        # 1.3 mm band, and the refill split it 42.2 -> 20.0 + 6.7 mm2: +5V_SW PASS 0.74 on the
+        # unrouted board, OPEN routed. frozen_d[k] = mm from each cell to the nearest frozen
+        # cell on that layer, frozen_nn[k] the net that band keeps; negotiate bans a foreign
+        # track (via) wherever frozen_d < its half width (radius) + the band's zone clearance.
+        # PCBFLOW_FROZEN_GROW=1 (opt-in while runs import this tree).
+        self.frozen_d = self.frozen_nn = None
+        if self.frozen_any and os.environ.get("PCBFLOW_FROZEN_GROW", "0") == "1":
+            from scipy.ndimage import distance_transform_edt
+            self.frozen_d = np.full((L, ny, nx), np.inf, np.float32)
+            self.frozen_nn = np.zeros((L, ny, nx), np.int32)
+            inv = {v: k for k, v in self.net_id.items()}
+            zc = np.zeros(max(self.net_id.values(), default=0) + 2, np.float32)
+            for n_, i_ in self.net_id.items():
+                zc[i_] = (self.zone_rule.get(n_) or (0.5,))[0] if n_ in self.frozen else 0.0
+            self.frozen_zclr = zc
+            for k in range(L):
+                if not self.frozen_net[k].any():
+                    continue
+                d, (ii, jj) = distance_transform_edt(self.frozen_net[k] == 0, return_indices=True)
+                self.frozen_d[k] = (d * self.pitch).astype(np.float32)
+                self.frozen_nn[k] = self.frozen_net[k][ii, jj]
+                del d, ii, jj
         # ⚠ A POURED LAND NEEDS ROOM TO BREATHE (optical R33.2 GND, 2026-11-08: a foreign
         # track hugging the land left the F.Cu GND pour too few thermal spokes, DRC
         # starved_thermal, and close_last would not run past it). Round every land whose net

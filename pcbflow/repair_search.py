@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import sys
 
@@ -42,6 +43,10 @@ RULE_CLEAR = 0.127     # the netclass clearance itself -- what DRC actually enfo
 MARGIN = 0.15          # on top of each obstacle's own half-width, over the netclass rule
 VIA_D, VIA_DRILL = 0.6, 0.3
 TRACK_W = 0.25
+# a frozen band's wall grown by its zone clearance (router.model frozen_d, brain_board rPS_e3
+# 2026-11-21: foreign copper ON a band's edge eats clearance + its own half width out of it)
+_FROZEN_GROW = os.environ.get("PCBFLOW_FROZEN_GROW", "0") == "1"
+_FROZEN_CLR = 0.5
 GRID = 0.1
 REACH = 9.0            # how far from the pad to look, mm
 
@@ -564,8 +569,9 @@ class Board:
         for k in list(getattr(self, "keepouts", ())) + [
                 z for z in getattr(self, "frozen", ()) if z["net"] != self.net]:   # a via is on every layer
             pts = k["pts"]
+            g = _FROZEN_CLR if (_FROZEN_GROW and "net" in k) else 0.0   # a frozen band: + its zone clearance
             if _pt_in_poly(x, y, pts) or any(
-                    _d_pt_seg(x, y, a[0], a[1], b[0], b[1]) < r
+                    _d_pt_seg(x, y, a[0], a[1], b[0], b[1]) < r + g
                     for a, b in zip(pts, pts[1:] + pts[:1])):
                 return False
         return True
@@ -736,9 +742,10 @@ class _Index:
             if k["layers"] and layer not in k["layers"]:
                 continue
             pts = k["pts"]
+            g = _FROZEN_CLR if (_FROZEN_GROW and "net" in k) else 0.0   # a frozen band: + its zone clearance
             for a, b in zip(pts, pts[1:] + pts[:1]):
-                self._put(min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]),
-                          ("seg", a[0], a[1], b[0], b[1], 0.0))
+                self._put(min(a[0], b[0]) - g, min(a[1], b[1]) - g, max(a[0], b[0]) + g, max(a[1], b[1]) + g,
+                          ("seg", a[0], a[1], b[0], b[1], g))
         # walls a caller adds for THIS search only (close_last's CLOSE_POUR_GUARD: a power
         # pour's outline). In-plane cells only -- via_ok never sees them, so a via may still
         # pass through the pour as a clearance hole while no track crosses its edge.
