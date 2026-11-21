@@ -1728,6 +1728,8 @@ def pour_around(rule, P, notes=None, amps=None):
     m_own = AROUND_CLEAR + AROUND_NECK / 2.0
     m_max = AROUND_CLEAR + need / 2.0
     dfor = np.full((ny, nx), np.inf)    # distance to the nearest foreign pad (its rectangle)
+    fid = np.full((ny, nx), -1, int)    # ...and which pad that is (index into flab)
+    flab = []
     own = np.zeros((ny, nx), bool)
     pads_ = np.zeros((ny, nx), bool)    # foreign pads + AROUND_CLEAR: never inside the band
     lobes = {}                          # ref -> [(cx, cy, hx, hy, ca, sa)] own pads on the rule's net
@@ -1765,6 +1767,9 @@ def pour_around(rule, P, notes=None, amps=None):
                 own[i0:i1, j0:j1] |= dq <= m_own + 1e-9
                 lobes.setdefault(ref, []).append((cx, cy, hx, hy, ang))
             else:
+                closer = dq < dfor[i0:i1, j0:j1]
+                fid[i0:i1, j0:j1][closer] = len(flab)
+                flab.append("%s.%s" % (ref, q["num"]))
                 dfor[i0:i1, j0:j1] = np.minimum(dfor[i0:i1, j0:j1], dq)
                 pads_[i0:i1, j0:j1] |= dq <= AROUND_CLEAR + 1e-9
     # ⚠ THE BAND WAS 0.6 mm WHERE IT MATTERED (brain_board rPS_g1, 2026-11-21): the walls left the
@@ -1816,7 +1821,15 @@ def pour_around(rule, P, notes=None, amps=None):
             break
     else:
         return None
-    pour_around.last = dict(net=rule["net"], need=round(need, 3), neck=round(neck, 3))
+    # where the centreline runs closer than the full width allows, and whose pads pinch it --
+    # the parts a placement corridor would have to move
+    lm = line.reshape(ny, nx)
+    pin_ = lm & (dfor <= AROUND_CLEAR + need / 2.0 + 1e-9) & ~own
+    ii, jj = np.nonzero(pin_)
+    pinch = sorted({flab[k] for k in fid[ii, jj] if k >= 0})
+    pour_around.last = dict(net=rule["net"], need=round(need, 3), neck=round(neck, 3),
+                            length=round(float(lm.sum()) * g, 1), pinch=pinch,
+                            pinch_xy=[[round(float(X[j]), 2), round(float(Y[i]), 2)] for i, j in zip(ii[::5], jj[::5])])
     rr = int(round(w / 2.0 / g))
     yy, xx = np.mgrid[-rr:rr + 1, -rr:rr + 1]
     band = binary_dilation(line.reshape(ny, nx), structure=(yy * yy + xx * xx) <= rr * rr)
