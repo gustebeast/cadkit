@@ -3133,6 +3133,11 @@ class Router(CoupledMixin):
         rtn = (self.NECK_W / 2.0 + self.wref / 2.0 + m.clear + m.margin) / m.pitch
         rtvn = (self.NECK_W / 2.0 + m.via_d / 2.0 + m.clear + m.margin) / m.pitch
         for q_, path in enumerate(net.paths):
+            # ⚠ an EMPTY path stamps nothing (brain_board esc9n, 2026-11-21): a +5V_RAW piece with
+            # "no way to the plane on the whole board" left [] in net.paths, R.max() of nothing
+            # raised, and the whole route died 9 s in with the traceback in a subprocess nobody read
+            if path.size == 0:
+                continue
             k = path // (H * W)
             r = path % (H * W)
             ii, jj = r // W, r % W
