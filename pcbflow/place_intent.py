@@ -567,6 +567,17 @@ def check(rule, P, notes, H=None):
             out.append((tol - abs(p[1 - ax] - off[0]), r, "off the row by %.3f" % (p[1 - ax] - off[0])))
     elif k in ("region", "auto_pour"):
         pass
+    elif k == "copper":
+        # declared copper (place_flow._copper): each pin it names must hold one of its track ends
+        for lnd in rule.get("on", ()):
+            ref, num = lnd.split(".", 1)
+            if ref not in P.pl:
+                continue
+            from matplotlib.path import Path as _Pth
+            pp = _Pth(np.asarray(P.pad_poly(ref, num), float))
+            ends = [e for t in rule.get("tracks", ()) for e in (t["pts"][0], t["pts"][-1])]
+            hit = any(pp.contains_point(e, radius=0.02) or pp.contains_point(e, radius=-0.02) for e in ends)
+            out.append((0.0 if hit else -1.0, rule["net"], "copper lands on %s%s" % (lnd, "" if hit else ": NO track end on the pad")))
     else:
         raise ValueError("unknown rule kind %r" % k)
     return out
