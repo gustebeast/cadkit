@@ -11,6 +11,8 @@ U205.11 against a hard 1.5. Cases:
   2  the same rule made soft                 -> never reported, however far
   3  the gate                                -> _near_gate says stop (2) unless --place-only
                                                 or PCBFLOW_NEAR_BROKEN_OK=1
+  4  (RUN_DIR2) a decap on a long pad's end  -> kept: decaps measure to the pad's nearest point;
+                                                the same seat as a non-capacitor reads the centre
 
 Exit code 0 = every case answered as it should.
 """
@@ -74,22 +76,31 @@ def main(d):
     say("3d", pf._near_gate(nb, place_only=False) is None, "PCBFLOW_NEAR_BROKEN_OK=1 (old-board replay) -> go on")
     os.environ.pop("PCBFLOW_NEAR_BROKEN_OK", None)
 
-    # 4: "to": "nearest" on a pin target -- a decap at the near end of a long pad. RUN_DIR2 (if
-    # given) holds the part on that near end (esc_pre19: C230 on U205.11's stub end, near the
-    # bar's end, 2.20 from its centre): broken by default, kept under "nearest"
+    # 4: a DECAP pin target is measured to the pad's nearest point by default (lead 2026-11-21);
+    # every other pin target keeps the centre. RUN_DIR2 (if given) holds the decap on a long
+    # pad's near end (esc_pre19: C230 on U205.11's stub end, 0.49 from the pad, 2.20 from its
+    # centre): kept as a decap; the same seat under a non-capacitor ref reads the centre, broken
     if len(sys.argv) > 2 and "." in r_["target"]:
         d2 = sys.argv[2]
         parts2 = json.load(open(os.path.join(d2, "output_board.parts.json"), encoding="utf-8"))["parts"]
         pl2 = json.load(open(os.path.join(d2, "flow", "init.json")))
         pl2 = pl2.get("placements", pl2)
+        r0 = {k: v for k, v in r_.items() if k != "to"}          # no per-rule opt-in: one path
         P2 = pi.Placed(parts2, pl2)
-        far = pf._near_broken([r_], P2, notes)
-        near = pf._near_broken([dict(r_, to="nearest")], P2, notes)
-        say("4a", bool(far), "pad centre (default): %s" % (far[0][1] if far else "kept"))
-        say("4b", not near, "\"to\": \"nearest\": %s" % (near[0][1] if near else "kept"))
-        d_near = pi.check(dict(r_, to="nearest"), P2, notes)[0][2]
-        say("4c", float(d_near.split(" ")[0]) < float(pi.check(r_, P2, notes)[0][2].split(" ")[0]),
-            "nearest reads less than the centre (%s)" % d_near)
+        dec = pf._near_broken([r0], P2, notes)
+        say("4a", not dec, "decap, default measure: %s" % (dec[0][1] if dec else "kept (" + pi.check(r0, P2, notes)[0][2] + ")"))
+        say("4b", pi._is_decap_rule(P2, r0["ref"], r0["target"]), "%s -> %s is a decap rule" % (r0["ref"], r0["target"]))
+        alias = "R9%s" % r0["ref"][1:]                           # the same part, not a capacitor
+        parts3 = dict(parts2, **{alias: parts2[r0["ref"]]})
+        pl3 = dict(pl2, **{alias: pl2[r0["ref"]]})
+        P3 = pi.Placed(parts3, pl3)
+        r3 = dict(r0, ref=alias)
+        cen = pf._near_broken([r3], P3, notes)
+        say("4c", bool(cen) and not pi._is_decap_rule(P3, alias, r3["target"]),
+            "non-decap %s on the same seat keeps the centre: %s" % (alias, cen[0][1] if cen else "kept"))
+        d_dec = float(pi.check(r0, P2, notes)[0][2].split(" ")[0])
+        d_cen = float(pi.check(r3, P3, notes)[0][2].split(" ")[0])
+        say("4d", d_dec < d_cen, "decap reads less than the centre (%.2f < %.2f)" % (d_dec, d_cen))
     return 0 if ok else 1
 
 

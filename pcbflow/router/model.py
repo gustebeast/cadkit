@@ -343,9 +343,8 @@ class Model:
         # unrouted board, OPEN routed. frozen_d[k] = mm from each cell to the nearest frozen
         # cell on that layer, frozen_nn[k] the net that band keeps; negotiate bans a foreign
         # track (via) wherever frozen_d < its half width (radius) + the band's zone clearance.
-        # PCBFLOW_FROZEN_GROW=1 (opt-in while runs import this tree).
         self.frozen_d = self.frozen_nn = None
-        if self.frozen_any and os.environ.get("PCBFLOW_FROZEN_GROW", "0") == "1":
+        if self.frozen_any:
             from scipy.ndimage import distance_transform_edt
             self.frozen_d = np.full((L, ny, nx), np.inf, np.float32)
             self.frozen_nn = np.zeros((L, ny, nx), np.int32)

@@ -325,6 +325,15 @@ def panel_rot(parts, ref, edge, prefer=None):
     return best[1]
 
 
+def _is_decap_rule(P, ref, target):
+    """A near rule from a capacitor (ref C<n>) to a pin whose net one of its lands is on."""
+    if not re.match(r"C[0-9]", ref) or "." not in target:
+        return False
+    ic, num = target.split(".", 1)
+    net = next((q.get("net") for q in P.parts.get(ic, {}).get("pads", ()) if q["num"] == num), None)
+    return bool(net) and any(q.get("net") == net for q in P.parts.get(ref, {}).get("pads", ()))
+
+
 def check(rule, P, notes, H=None):
     """[(slack mm, subject, detail)] for one rule against placement P."""
     k = rule["kind"]
@@ -483,13 +492,16 @@ def check(rule, P, notes, H=None):
             out.append((rule.get("max_mm", 1.5) - d, cap, "%.2f from %s (%s)" % (d, at, net)))
     elif k == "near":
         ref, t, m = rule["ref"], rule["target"], rule["max_mm"]
-        # a pin target is measured to the pad's CENTRE by default; "to": "nearest" (opt-in, lead
-        # 2026-11-21) measures to the nearest point of the pad's rectangle -- a decap at a 3.4 mm
+        # ⚠ A DECAP IS MEASURED TO ITS PIN'S NEAREST POINT (lead 2026-11-21): a decap at a 3.4 mm
         # inner bar (U205.11) can never be within 1.5 of the bar's centre, and the near end is
-        # where its current enters
+        # where its current enters -- C230 read 2.20 (broken) to the centre, 0.49 to the pad.
+        # A decap rule = a capacitor (ref C<n>) with a land on the target pin's net; it is
+        # measured to the nearest point of that pin's pad rectangle. Every other pin target
+        # keeps the CENTRE measure. Flipped no verdict on brain_board (14 of 18 decap rules read
+        # 1.37 -> 0.62, all kept), thresholds unchanged.
         if "." not in t:
             d = _poly_dist(P.crtyd(ref), P.target(t))
-        elif rule.get("to") == "nearest":
+        elif _is_decap_rule(P, ref, t):
             d = _poly_dist(P.crtyd(ref), P.pad_poly(*t.split(".", 1)))
         else:
             d = float(_edge_dist_inside(P.crtyd(ref), P.target(t)).max() * -1)
