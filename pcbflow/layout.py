@@ -4708,7 +4708,7 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
     # for R112.1's clearance is under 2.65 mm wide -- the gate counted 2 of 5. In a lobe a site
     # must sit width/2 + the zone clearance off every other net's pad on either layer.
     if lobe:
-        rows = max(rows, 4)
+        rows = max(rows, 6)        # crowded ends: R313.1 had no site in 4 rows clear of VIN_SW's band
         _zc = pcbnew.FromMM(float(zone_clr if zone_clr is not None else 0.5))
         _far = pcbnew.FromMM(lobe["need"] / 2.0 + 0.25) + _zc
         _bl = lobe["band"]
@@ -4770,8 +4770,28 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
             y = y0 + j * (y1 - y0) / (ny - 1)
             sites += [(x0, y), (x1, y)]
     _o = _send if (lobe and _send) else (c.x, c.y)      # a stubbed pin's field forms off the stub's end
+
+    def _reach(x, y):
+        """A full-width corridor from the field's start (stub end / pad centre) to the site: R313.1's
+        vias landed 5 mm out and the lobe between, cut round other pads, never joined them (esc_dbg)."""
+        L_ = math.hypot(x - _o[0], y - _o[1])
+        k_ = max(1, int(L_ / pcbnew.FromMM(0.2)))
+        half_ = pcbnew.FromMM(lobe["need"] / 2.0) + _zc
+        for i in range(1, k_):
+            sx_, sy_ = _o[0] + (x - _o[0]) * i / k_, _o[1] + (y - _o[1]) * i / k_
+            if pad.HitTest(pcbnew.VECTOR2I(int(sx_), int(sy_)), 0):
+                continue
+            if math.hypot(sx_ - _o[0], sy_ - _o[1]) < half_:
+                continue                          # a short neck at a stub's end (U205 row): WARN, not cut
+            if any(math.hypot(max(qb.GetLeft() - sx_, 0, sx_ - qb.GetRight()),
+                              max(qb.GetTop() - sy_, 0, sy_ - qb.GetBottom())) < half_ for qb in _lob):
+                return False
+            if not _off_others(sx_, sy_):
+                return False
+        return True
     sites.sort(key=lambda q: math.hypot(q[0] - _o[0], q[1] - _o[1]))
     placed = []
+    _why = {}                                # PCBFLOW_FIELD_DEBUG: rejections by test
     for x, y in sites:
         if len(placed) >= n:
             break
@@ -4779,27 +4799,38 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
         if pad.HitTest(pt, int(r + pcbnew.FromMM(0.05))):
             continue                                       # off the land: no paste drains
         if not inside(x, y):
+            _why[1] = _why.get(1, 0) + 1
             continue
         if any(math.hypot(x - hx, y - hy) - hr - pcbnew.FromMM(via_drill / 2.0)
                < pcbnew.FromMM(hole_gap) for hx, hy, hr in holes):
+            _why[2] = _why.get(2, 0) + 1
             continue
         if any(q.HitTest(pt, int(r + pcbnew.FromMM(clr))) for q in others
                if abs(q.GetPosition().x - x) < pcbnew.FromMM(15)
                and abs(q.GetPosition().y - y) < pcbnew.FromMM(15)):
+            _why[3] = _why.get(3, 0) + 1
             continue
         if any(tr.GetNetname() != net and tr.HitTest(pt, int(r + pcbnew.FromMM(clr)))
                for tr in foreign):
+            _why[4] = _why.get(4, 0) + 1
             continue
         if any(z.Outline().Contains(pt) for z in keep):
+            _why[5] = _why.get(5, 0) + 1
             continue
         if lobe and not _off_others(x, y):
+            _why[6] = _why.get(6, 0) + 1
             continue
         if lobe and any(math.hypot(max(qb.GetLeft() - x, 0, x - qb.GetRight()),
                                    max(qb.GetTop() - y, 0, y - qb.GetBottom())) < _far for qb in _lob):
+            _why[7] = _why.get(7, 0) + 1
+            continue
+        if lobe and not _reach(x, y):
+            _why[9] = _why.get(9, 0) + 1
             continue
         if dry:
             holes.append((x, y, pcbnew.FromMM(via_drill / 2.0)))
             placed.append((x, y))
+            _why[8] = _why.get(8, 0) + 1
             continue
         v = pcbnew.PCB_VIA(board)
         v.SetPosition(pt)
@@ -4810,6 +4841,15 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
         board.Add(v)
         holes.append((x, y, pcbnew.FromMM(via_drill / 2.0)))
         placed.append((x, y))
+    if os.environ.get("PCBFLOW_FIELD_DEBUG"):
+        print("    field debug %s.%s: %d site(s), placed %d, rejected %s" % (
+            pad.GetParentFootprint().GetReference(), pad.GetNumber(), len(sites), len(placed), _why))
+        for z in keep:
+            bb_ = z.GetBoundingBox()
+            if bb_.Distance(c) < pcbnew.FromMM(6) if hasattr(bb_, "Distance") else True:
+                print("      keep %r %s" % (z.GetZoneName(), [round(pcbnew.ToMM(v), 2) for v in (bb_.GetLeft(), bb_.GetTop(), bb_.GetRight(), bb_.GetBottom())]))
+        print("      holes near: %s" % [(round(pcbnew.ToMM(hx), 2), round(pcbnew.ToMM(hy), 2), round(pcbnew.ToMM(hr), 2)) for hx, hy, hr in holes
+                                       if math.hypot(hx - c.x, hy - c.y) < pcbnew.FromMM(4)][:12])
     if dry:
         return len(placed)
     if placed_out is not None:

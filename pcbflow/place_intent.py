@@ -1926,7 +1926,7 @@ def pour_around(rule, P, notes=None, amps=None):
     return [[round(float(x), 3), round(float(y), 3)] for x, y in pts]
 
 
-def pin_escapes(rule, P, notes=None):
+def pin_escapes(rule, P, notes=None, band=None):
     """Declared escape stubs for a band's fine-pitch end pins: [{key, net, layer, width, pts, pitch}].
 
     ⚠ A POUR CANNOT TOUCH A 0.5 mm PITCH PIN (brain_board tr_pre1..4, 2026-11-21): +5V_BB at
@@ -2005,11 +2005,22 @@ def pin_escapes(rule, P, notes=None):
                                   max(ly - o["size"][1] / 2.0, 0.0)) < half_w + 0.2:
                         return False
             return True
-        if not _clear(ux, uy):
-            if _clear(-ux, -uy):
-                ux, uy = -ux, -uy
-            else:
-                continue
+        ends_ = [(sx, sy) for sx, sy in ((ux, uy), (-ux, -uy)) if _clear(sx, sy)]
+        if not ends_:
+            continue
+        if band:
+            # the end the drawn band actually reaches: VIN_CM5's band came round to U205.7's far
+            # end, the stub pointed at F201.2, and the two never met (esc_pre10)
+            from matplotlib.path import Path as _Pth
+            bp = _Pth(band)
+
+            def _miss(sx, sy):
+                tx_, ty_ = cx + sx * (half_len + beyond), cy + sy * (half_len + beyond)
+                if bp.contains_point((tx_, ty_)):
+                    return 0.0
+                return min(math.hypot(tx_ - bx_, ty_ - by_) for bx_, by_ in band)
+            ends_.sort(key=lambda e2: _miss(*e2))
+        ux, uy = ends_[0]
         x1, y1 = cx + ux * (half_len + beyond), cy + uy * (half_len + beyond)
         out.append(dict(key=key, net=rule["net"], layer=pin_layer, width=round(2 * half_w, 3),
                         pts=[[round(cx, 3), round(cy, 3)], [round(x1, 3), round(y1, 3)]],
