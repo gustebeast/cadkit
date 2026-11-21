@@ -1722,9 +1722,15 @@ def pour_around(rule, P, notes=None, amps=None):
     Y = y0 + np.arange(ny) * g
     side = "B" if rule["layer"].startswith("B.") else "F"
     inner = rule["layer"].startswith("In")
-    wall = np.zeros((ny, nx), bool)
+    # the width the band must hold where the current flows: the net's IPC width at the design
+    # rise (what the power gate wants), never under AROUND_NECK
+    need = max(AROUND_NECK, width_for(amps, design_dt(notes))) if amps else AROUND_NECK
+    m_own = AROUND_CLEAR + AROUND_NECK / 2.0
+    m_max = AROUND_CLEAR + need / 2.0
+    dfor = np.full((ny, nx), np.inf)    # distance to the nearest foreign pad (its rectangle)
     own = np.zeros((ny, nx), bool)
     pads_ = np.zeros((ny, nx), bool)    # foreign pads + AROUND_CLEAR: never inside the band
+    lobes = {}                          # ref -> [(cx, cy, hx, hy, ca, sa)] own pads on the rule's net
     for ref, p in P.parts.items():
         if ref not in P.pl:
             continue
@@ -1741,11 +1747,7 @@ def pour_around(rule, P, notes=None, amps=None):
             cx, cy = P.world(ref, [q["xy"]])[0]
             hx, hy = q["size"][0] / 2.0, q["size"][1] / 2.0
             mine = q["net"] == rule["net"]
-            # an own pin's clearance ring beats the walls: a fine-pitch pin (U205.11 at 0.5 mm
-            # pitch) is fenced by its neighbours' rings, and its escape is pin-wide whatever the
-            # band does -- the fill clears the neighbours, the corridor stays reachable
-            m_ = AROUND_CLEAR + AROUND_NECK / 2.0
-            r_ = math.hypot(hx, hy) + m_
+            r_ = math.hypot(hx, hy) + (m_own if mine else m_max)
             j0, j1 = max(int((cx - r_ - x0) / g), 0), min(int((cx + r_ - x0) / g) + 2, nx)
             i0, i1 = max(int((cy - r_ - y0) / g), 0), min(int((cy + r_ - y0) / g) + 2, ny)
             if j0 >= j1 or i0 >= i1:
@@ -1755,48 +1757,90 @@ def pour_around(rule, P, notes=None, amps=None):
             ux, uy = X[None, j0:j1] - cx, Y[i0:i1, None] - cy
             lx, ly = np.abs(ux * ca + uy * sa), np.abs(-ux * sa + uy * ca)
             dq = np.hypot(np.maximum(lx - hx, 0.0), np.maximum(ly - hy, 0.0))
-            (own if mine else wall)[i0:i1, j0:j1] |= dq <= m_ + 1e-9
-            if not mine:
+            if mine:
+                # an own pin's clearance ring beats the walls: a fine-pitch pin (U205.11 at 0.5 mm
+                # pitch) is fenced by its neighbours' rings, and its escape is pin-wide whatever
+                # the band does -- the gate measures the neck from the pad edge, the part's
+                # rating covers its own pins
+                own[i0:i1, j0:j1] |= dq <= m_own + 1e-9
+                lobes.setdefault(ref, []).append((cx, cy, hx, hy, ang))
+            else:
+                dfor[i0:i1, j0:j1] = np.minimum(dfor[i0:i1, j0:j1], dq)
                 pads_[i0:i1, j0:j1] |= dq <= AROUND_CLEAR + 1e-9
-    free = ~wall | own
-    # a cell costs 1, up to 3 near a wall: a wide corridor before a narrow one
-    dw = distance_transform_edt(~wall) * g
-    cost = 1.0 + 2.0 * np.clip(1.0 - dw / max(w / 2.0, g), 0.0, 1.0)
+    # ⚠ THE BAND WAS 0.6 mm WHERE IT MATTERED (brain_board rPS_g1, 2026-11-21): the walls left the
+    # centreline any gap AROUND_NECK wide, so VIN_BRAIN's frozen band ran 1.15 mm (wants 2.61) past
+    # C326 and wandered 84 mm (306 mm2 of frozen copper, 55 router opens). The centreline now keeps
+    # `need` / 2 + the clearance off every foreign pad; only if no such tree exists does it accept
+    # a narrower neck (3/4, 1/2 of need, then AROUND_NECK), and it says which.
+    cost = None
     idx = np.arange(nx * ny).reshape(ny, nx)
-    rows, cols, vals = [], [], []
-    for di, dj in ((0, 1), (1, 0), (1, 1), (1, -1)):
-        ln = math.hypot(di, dj)
-        ia, ib = slice(0, ny - di), slice(di, ny)
-        if dj >= 0:
-            ja, jb = slice(0, nx - dj), slice(dj, nx)
-        else:
-            ja, jb = slice(-dj, nx), slice(0, nx + dj)
-        ok = free[ia, ja] & free[ib, jb]
-        c_ = ln * g * (cost[ia, ja] + cost[ib, jb]) / 2.0
-        rows.append(idx[ia, ja][ok])
-        cols.append(idx[ib, jb][ok])
-        vals.append(c_[ok])
-    G = coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
-                   shape=(nx * ny, nx * ny)).tocsr()
     pc = [int(idx[min(max(int(round((py - y0) / g)), 0), ny - 1),
                   min(max(int(round((px - x0) / g)), 0), nx - 1)]) for px, py in pins]
-    line = np.zeros(nx * ny, bool)
-    line[pc[0]] = True
-    left = {c for c in pc[1:] if not line[c]}
-    while left:
-        dist, pred = dijkstra(G, directed=False, indices=np.nonzero(line)[0],
-                              return_predecessors=True, min_only=True)[:2]
-        best = min(left, key=lambda c: dist[c])
-        if not np.isfinite(dist[best]):
-            return None
-        c = best
-        while c >= 0 and not line[c]:
-            line[c] = True
-            c = pred[c]
-        left = {c for c in left if not line[c]}
+    for neck in sorted({need, max(AROUND_NECK, 0.75 * need), max(AROUND_NECK, 0.5 * need), AROUND_NECK},
+                       reverse=True):
+        wall = dfor <= AROUND_CLEAR + neck / 2.0 + 1e-9
+        free = ~wall | own
+        # a cell costs 1, up to 3 near a wall: a wide corridor before a narrow one
+        dw = distance_transform_edt(~wall) * g
+        cost = 1.0 + 2.0 * np.clip(1.0 - dw / max(w / 2.0, g), 0.0, 1.0)
+        rows, cols, vals = [], [], []
+        for di, dj in ((0, 1), (1, 0), (1, 1), (1, -1)):
+            ln = math.hypot(di, dj)
+            ia, ib = slice(0, ny - di), slice(di, ny)
+            if dj >= 0:
+                ja, jb = slice(0, nx - dj), slice(dj, nx)
+            else:
+                ja, jb = slice(-dj, nx), slice(0, nx + dj)
+            ok = free[ia, ja] & free[ib, jb]
+            c_ = ln * g * (cost[ia, ja] + cost[ib, jb]) / 2.0
+            rows.append(idx[ia, ja][ok])
+            cols.append(idx[ib, jb][ok])
+            vals.append(c_[ok])
+        G = coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+                       shape=(nx * ny, nx * ny)).tocsr()
+        line = np.zeros(nx * ny, bool)
+        line[pc[0]] = True
+        left = {c for c in pc[1:] if not line[c]}
+        while left:
+            dist, pred = dijkstra(G, directed=False, indices=np.nonzero(line)[0],
+                                  return_predecessors=True, min_only=True)[:2]
+            best = min(left, key=lambda c: dist[c])
+            if not np.isfinite(dist[best]):
+                break
+            c = best
+            while c >= 0 and not line[c]:
+                line[c] = True
+                c = pred[c]
+            left = {c for c in left if not line[c]}
+        if not left:
+            break
+    else:
+        return None
+    pour_around.last = dict(net=rule["net"], need=round(need, 3), neck=round(neck, 3))
     rr = int(round(w / 2.0 / g))
     yy, xx = np.mgrid[-rr:rr + 1, -rr:rr + 1]
     band = binary_dilation(line.reshape(ny, nx), structure=(yy * yy + xx * xx) <= rr * rr)
+    # parallel pins of one part on the net (U221.7/.8, 0.5 pitch) join in one lobe at the pad
+    # edge -- the box over the group, less any foreign pad -- then the band widens from there
+    for ref, pp in lobes.items():
+        grp = []
+        for a in pp:
+            if any(math.hypot(a[0] - b[0], a[1] - b[1]) <= 2 * max(a[2], a[3], b[2], b[3]) + 1.0
+                   for b in pp if b is not a):
+                grp.append(a)
+        if len(grp) < 2:
+            continue
+        ang = grp[0][4]
+        ca, sa = math.cos(ang), math.sin(ang)
+        cx, cy = np.mean([a[0] for a in grp]), np.mean([a[1] for a in grp])
+        lo, hi = [np.inf, np.inf], [-np.inf, -np.inf]
+        for ax, ay, hx, hy, _ in grp:
+            u, v = (ax - cx) * ca + (ay - cy) * sa, -(ax - cx) * sa + (ay - cy) * ca
+            lo = [min(lo[0], u - hx), min(lo[1], v - hy)]
+            hi = [max(hi[0], u + hx), max(hi[1], v + hy)]
+        ux, uy = X[None, :] - cx, Y[:, None] - cy
+        u, v = ux * ca + uy * sa, -ux * sa + uy * ca
+        band |= (u >= lo[0]) & (u <= hi[0]) & (v >= lo[1]) & (v <= hi[1])
     # a band never covers another net's pad or its clearance: a frozen band (a router wall)
     # over a fine-pitch neighbour would wall in its escape
     band &= ~pads_

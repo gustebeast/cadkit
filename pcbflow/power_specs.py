@@ -47,16 +47,29 @@ def specs(board, notes):
     one = required_width_mm(1.0, "F.Cu", q)
     scale = {k: (1.0 if L in ("F.Cu", "B.Cu") else one / required_width_mm(1.0, L, q))
              for k, L in _CU if k in lid}
-    out = []
+    # ⚠ ONE PATH PER PART PAIR, NOT PER PIN (brain_board rPS_g1, 2026-11-21): U221.7>F202.1 and
+    # U221.8>F202.1 were judged as two 2 A paths, each FAIL at 0.34 mm. An end is already every
+    # pad of the part on the net (end_polys), so the two were the same path counted twice: the
+    # parallel pins are one pad-group end, and the current through them is the path's, not each
+    # pin's. Same net + same two parts -> one path at the largest declared current.
+    by = {}
     for e in q.get("power_paths") or ():
         amps = float(e.get("amps", 0) or 0)
         if amps <= 0:
             continue
         to = e["to"][0] if isinstance(e["to"], list) else e["to"]
-        out.append(dict(name="%s %s>%s" % (e["net"], e["from"], to), net=e["net"], amps=amps,
-                        need=round(required_width_mm(amps, "F.Cu", q), 3),
-                        a=end_polys(board, e["from"].split(".")[0], e["net"], lid),
-                        b=end_polys(board, to.split(".")[0], e["net"], lid)))
+        k = (e["net"], e["from"].split(".")[0], to.split(".")[0])
+        if k not in by:
+            by[k] = dict(net=e["net"], amps=amps, frm=[e["from"]], to=[to])
+        else:
+            by[k]["amps"] = max(by[k]["amps"], amps)
+            by[k]["frm"] += [x for x in [e["from"]] if x not in by[k]["frm"]]
+            by[k]["to"] += [x for x in [to] if x not in by[k]["to"]]
+    out = []
+    for (net, ra, rb), v in by.items():
+        out.append(dict(name="%s %s>%s" % (net, "+".join(v["frm"]), "+".join(v["to"])), net=net,
+                        amps=v["amps"], need=round(required_width_mm(v["amps"], "F.Cu", q), 3),
+                        a=end_polys(board, ra, net, lid), b=end_polys(board, rb, net, lid)))
     return dict(scale=scale, specs=out)
 
 
