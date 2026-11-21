@@ -1922,6 +1922,66 @@ def pour_around(rule, P, notes=None, amps=None):
     return [[round(float(x), 3), round(float(y), 3)] for x, y in pts]
 
 
+def pin_escapes(rule, P, notes=None):
+    """Declared escape stubs for a band's fine-pitch end pins: [{key, net, layer, width, pts, pitch}].
+
+    ⚠ A POUR CANNOT TOUCH A 0.5 mm PITCH PIN (brain_board tr_pre1..4, 2026-11-21): +5V_BB at
+    U205.11 and VIN_CM5 at U205.7 read OPEN on frozen copper. The fill keeps the zone clearance
+    (0.5) off the neighbour pins, 0.25 away, so it stops ~0.43 short of the pin and only a router
+    stub reached it -- 0.29 mm across a 6.4 mm neck. A pin whose same-part neighbour is closer than
+    twice the zone clearance gets a stub: pin-wide, straight out along the pin's axis (away from the
+    part's centre) until it is past the neighbours' clearance, capped at 2 x pitch -- the band takes
+    over there at full width. The gate counts the stub as part of the pad (the datasheet pin rating
+    covers it, lead 2026-11-21); beyond it the full width applies. A local zone clearance under 0.5
+    at 0.5 pitch was rejected: fab DRC and slivers between the pins."""
+    zc = float((notes or {}).get("zone_clearance") or 0.5)
+    side = "B" if rule["layer"].startswith("B.") else "F"
+    out = []
+    for key in rule.get("along", ()):
+        ref, num = key.split(".", 1)
+        p = P.parts.get(ref)
+        if p is None or ref not in P.pl or (p.get("side", "F") != side):
+            continue
+        mine = [q for q in p["pads"] if q["num"] == num]
+        if not mine:
+            continue
+        q = mine[0]
+        cx, cy = P.world(ref, [q["xy"]])[0]
+        hx, hy = q["size"][0] / 2.0, q["size"][1] / 2.0
+        ang = math.radians(P.at(ref)[2] + float(q.get("rot") or 0.0))
+        ux, uy = (math.cos(ang), math.sin(ang)) if hx >= hy else (-math.sin(ang), math.cos(ang))
+        half_len, half_w = max(hx, hy), min(hx, hy)
+        if half_len < 1.5 * half_w:
+            continue                             # a land, not a pin: no axis to escape along
+        px_, py_ = P.at(ref)[:2]
+        if (cx - px_) * ux + (cy - py_) * uy < 0:
+            ux, uy = -ux, -uy                    # outward: away from the part's centre
+        # the nearest other-net pad of the same part: its lateral gap and the pitch
+        gap, pitch = None, None
+        for o in p["pads"]:
+            if o is q or not o["num"] or o["net"] == q["net"]:
+                continue
+            ox, oy = P.world(ref, [o["xy"]])[0]
+            d = math.hypot(ox - cx, oy - cy)
+            # a neighbour BESIDE the pin fences it; one in line with its axis (a resistor's other
+            # land) does not -- the escape runs away from it
+            if abs((ox - cx) * ux + (oy - cy) * uy) > abs(-(ox - cx) * uy + (oy - cy) * ux):
+                continue
+            ohw = min(o["size"]) / 2.0
+            g_ = d - half_w - ohw
+            if gap is None or g_ < gap:
+                gap, pitch = g_, d
+        if gap is None or gap >= 2 * zc:
+            continue
+        # +0.3: the fill reaches ~0.43 past a 0.5-pitch pin, so the band needs some stub to land on
+        beyond = min(math.sqrt(max(zc * zc - max(gap, 0.0) ** 2, 0.0)) + 0.3, 2.0 * pitch)
+        x1, y1 = cx + ux * (half_len + beyond), cy + uy * (half_len + beyond)
+        out.append(dict(key=key, net=rule["net"], layer=rule["layer"], width=round(2 * half_w, 3),
+                        pts=[[round(cx, 3), round(cy, 3)], [round(x1, 3), round(y1, 3)]],
+                        pitch=round(pitch, 3), beyond=round(beyond, 3)))
+    return out
+
+
 def _simplify(pts, tol):
     """Douglas-Peucker on a closed ring (iterative)."""
     if len(pts) > 1 and tuple(pts[0]) == tuple(pts[-1]):

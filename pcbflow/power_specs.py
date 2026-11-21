@@ -10,6 +10,7 @@ outer-equivalent width (IPC-2221: k 0.024 vs 0.048 and the inner copper weight),
 judges every layer.
 """
 import json
+import math
 import os
 import sys
 
@@ -19,6 +20,32 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from quality import required_width_mm  # noqa: E402
 
 _CU = (("F", "F.Cu"), ("I1", "In1.Cu"), ("I2", "In2.Cu"), ("B", "B.Cu"))
+
+
+def _to_b(x, y):
+    """layout's frame (notes' tracks / pin_escapes, y up) -> board IU, as layout._to_board."""
+    import re as _re
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "layout.py"), encoding="utf-8").read()
+    ox, oy = [float(v) for v in _re.search(r"^SHEET_ORIGIN\s*=\s*\(([-\d.]+),\s*([-\d.]+)\)", src, _re.M).groups()]
+    return pcbnew.FromMM(ox + x), pcbnew.FromMM(oy - y)
+
+
+def _escape_polys(notes, ref, net, lid):
+    """{layer key: [polygon]} of the declared pin-escape stubs (place_intent.pin_escapes) of `ref`
+    on `net`, in board mm: the gate counts them as the pad (a stub no longer than 2 x pitch)."""
+    out = {}
+    for e in (notes or {}).get("pin_escapes", ()) or ():
+        if e["net"] != net or e["key"].split(".", 1)[0] != ref or e.get("beyond", 0) > 2 * e.get("pitch", 0) + 1e-6:
+            continue
+        k = next((k for k, L in _CU if L == e["layer"] and k in lid), None)
+        if k is None:
+            continue
+        (ax, ay), (bx, by) = [pcbnew.ToMM(v) for v in _to_b(*e["pts"][0])], [pcbnew.ToMM(v) for v in _to_b(*e["pts"][1])]
+        dx, dy = bx - ax, by - ay
+        L_ = math.hypot(dx, dy) or 1.0
+        nx_, ny_ = -dy / L_ * e["width"] / 2.0, dx / L_ * e["width"] / 2.0
+        out.setdefault(k, []).append([[ax + nx_, ay + ny_], [bx + nx_, by + ny_], [bx - nx_, by - ny_], [ax - nx_, ay - ny_]])
+    return out
 
 
 def end_polys(board, ref, net, lid):
@@ -39,6 +66,12 @@ def end_polys(board, ref, net, lid):
                 out.setdefault(k, []).append([[TM(o.CPoint(j).x), TM(o.CPoint(j).y)]
                                               for j in range(o.PointCount())])
     return out
+
+
+def _merge(a, b):
+    for k, v in b.items():
+        a.setdefault(k, []).extend(v)
+    return a
 
 
 def specs(board, notes):
@@ -69,7 +102,8 @@ def specs(board, notes):
     for (net, ra, rb), v in by.items():
         out.append(dict(name="%s %s>%s" % (net, "+".join(v["frm"]), "+".join(v["to"])), net=net,
                         amps=v["amps"], need=round(required_width_mm(v["amps"], "F.Cu", q), 3),
-                        a=end_polys(board, ra, net, lid), b=end_polys(board, rb, net, lid)))
+                        a=_merge(end_polys(board, ra, net, lid), _escape_polys(notes, ra, net, lid)),
+                        b=_merge(end_polys(board, rb, net, lid), _escape_polys(notes, rb, net, lid))))
     return dict(scale=scale, specs=out)
 
 
