@@ -220,6 +220,15 @@ class Placed:
                 return self.world(ref, [q["xy"]])[0]
         raise KeyError("%s has no pad %s" % (ref, num))
 
+    def pad_poly(self, ref, num):
+        """That pad's rectangle (4 corners, board frame): its size turned by its own rotation."""
+        for q in self.parts[ref]["pads"]:
+            if q["num"] == str(num):
+                w, h = (q.get("size") or (0.0, 0.0))[:2]
+                c = _rot([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]], q.get("rot", 0.0))
+                return self.world(ref, c + np.asarray(q["xy"], float))
+        raise KeyError("%s has no pad %s" % (ref, num))
+
     def pads_on(self, ref, net):
         return [self.world(ref, [q["xy"]])[0] for q in self.parts[ref]["pads"] if q["net"] == net]
 
@@ -474,8 +483,16 @@ def check(rule, P, notes, H=None):
             out.append((rule.get("max_mm", 1.5) - d, cap, "%.2f from %s (%s)" % (d, at, net)))
     elif k == "near":
         ref, t, m = rule["ref"], rule["target"], rule["max_mm"]
-        d = _poly_dist(P.crtyd(ref), P.target(t)) if "." not in t else \
-            float(_edge_dist_inside(P.crtyd(ref), P.target(t)).max() * -1)
+        # a pin target is measured to the pad's CENTRE by default; "to": "nearest" (opt-in, lead
+        # 2026-11-21) measures to the nearest point of the pad's rectangle -- a decap at a 3.4 mm
+        # inner bar (U205.11) can never be within 1.5 of the bar's centre, and the near end is
+        # where its current enters
+        if "." not in t:
+            d = _poly_dist(P.crtyd(ref), P.target(t))
+        elif rule.get("to") == "nearest":
+            d = _poly_dist(P.crtyd(ref), P.pad_poly(*t.split(".", 1)))
+        else:
+            d = float(_edge_dist_inside(P.crtyd(ref), P.target(t)).max() * -1)
         d = max(d, 0.0)
         out.append((m - d, ref, "%.2f from %s" % (d, t)))
     elif k == "between":
