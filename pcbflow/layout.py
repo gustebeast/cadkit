@@ -4784,8 +4784,9 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
                  and abs(q.GetPosition().y - c.y) < pcbnew.FromMM(12)]
         # full growth, then every other net's pad on that layer cut out with the zone's clearance:
         # the shunt's own other end (R112.1 beside R112.2) must not shrink the whole lobe
-        # +0.25: a barrel exactly width/2 inside the edge measured 2.54 of 2.61 (tr_pre4)
-        e = max(r + pcbnew.FromMM(0.1), pcbnew.FromMM(lobe["need"] / 2.0 + 0.25))
+        # +0.6: a barrel exactly width/2 inside the edge measured 2.54 of 2.61 (tr_pre4), and at
+        # +0.25 the gate's 0.025 mm raster still split the full-width core from R112.2's land (tr_pre5)
+        e = max(r + pcbnew.FromMM(0.1), pcbnew.FromMM(lobe["need"] / 2.0 + 0.6))
         hull = _hull_pts(bb, placed, e)
         kept_a = []
         for L_ in ([lid, bl] if bl != lid else [lid]):
