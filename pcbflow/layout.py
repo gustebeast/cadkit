@@ -4738,8 +4738,12 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
             return math.hypot(x - ax - u * dx, y - ay - u * dy)
 
         def _off_others(x, y):
+            # a via only has to clear another net's stub / band by its ring + the zone clearance;
+            # the full-width margin (_far) is for pads and vias -- with it R313.1 lost its whole field
+            # and R112.2 kept 2 of 5 (esc_pre9)
+            _nb = r + _zc + pcbnew.FromMM(0.1)
             for ax, ay, bx, by, hw in _segs:
-                if _seg_d(x, y, ax, ay, bx, by) - hw < _far:
+                if _seg_d(x, y, ax, ay, bx, by) - hw < _nb:
                     return False
             for pp in _polys:
                 ins = False                       # even-odd: KiCad's python has no matplotlib
@@ -4749,7 +4753,7 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
                         ins = not ins
                 if ins:
                     return False
-                if min(_seg_d(x, y, *pp[i - 1], *pp[i]) for i in range(len(pp))) < _far:
+                if min(_seg_d(x, y, *pp[i - 1], *pp[i]) for i in range(len(pp))) < _nb:
                     return False
             return True
     sites = []
