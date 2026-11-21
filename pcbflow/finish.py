@@ -358,7 +358,35 @@ def _run(script, stem):
     sys.stdout.write("    [%s %.0f s]\n" % (script, dt))
     if rc:
         raise SystemExit("%s failed on %s" % (script, stem))
+    _frozen_check(script, stem)
     return "".join(out)
+
+
+# ⚠ EVERY COPPER WRITER IS CHECKED AGAINST THE FROZEN BANDS (lead 2026-11-21): the router and
+# layout's plane reconnect each cut a frozen band on brain_board, and both showed only as a thin
+# power-gate reading two hours later. frozen_check.py records the bands' fill after layout and,
+# after each step below, refills them and compares -- a band that splits or loses area stops
+# the flow naming the band, the step and the foreign copper in it (PCBFLOW_FROZEN_CHECK=warn
+# reports and goes on; =0 skips). Per-band numbers go to the log either way.
+COPPER_STEPS = {"ownroute.py", "route.py", "unwick.py", "repair_planes.py", "close_last.py",
+                "prune_closures.py", "spent_vias.py", "power_vias.py", "return_vias.py"}
+
+
+def _frozen_check(script, stem):
+    if script != "layout.py" and script not in COPPER_STEPS:
+        return
+    stage = "layout" if script == "layout.py" else script
+    r = subprocess.run([PY, os.path.join(HERE, "frozen_check.py"), stem, stage],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for line in r.stdout.splitlines():
+        if "image handler" not in line:
+            sys.stdout.write("    " + line + chr(10))
+    sys.stdout.flush()
+    if r.returncode == 3:
+        raise SystemExit("finish: %s cut a frozen power band -- see the FROZEN BAND LOST line(s) above "
+                         "(frozen_check.py; PCBFLOW_FROZEN_CHECK=warn to go on)" % script)
+    if r.returncode:
+        raise SystemExit("frozen_check.py failed after %s on %s (rc %d)" % (script, stem, r.returncode))
 
 
 STEP_SECONDS = {}
