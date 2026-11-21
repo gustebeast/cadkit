@@ -535,21 +535,23 @@ def _power_gate(stem):
     subprocess.run([PY, os.path.join(HERE, "power_specs.py"), stem, specs],
                    capture_output=True, text=True)
     r = subprocess.run(_scipy_py() + [os.path.join(HERE, "rasterpath.py"), gd,
-                                      os.path.basename(pg), "0.025", "--specs", specs],
+                                      os.path.basename(pg), "0.025", "--specs", specs,
+                                      "--open-ok"],
                        capture_output=True, text=True)
-    lines = [ln for ln in r.stdout.splitlines() if ln[:4] in ("FAIL", "WARN", "PASS")
+    lines = [ln for ln in r.stdout.splitlines() if ln[:4] in ("FAIL", "WARN", "PASS", "OPEN")
              or ln.startswith("rasterpath:")]
     open(stem + ".power_gate.txt", "w", encoding="utf-8").write("\n".join(lines) + "\n")
     nf = sum(ln.startswith("FAIL") for ln in lines)
     nw = sum(ln.startswith("WARN") for ln in lines)
+    no = sum(ln.startswith("OPEN") for ln in lines)
     if not any(ln.startswith("rasterpath:") for ln in lines):
         print("  ⚠ power gate DID NOT RUN: %s" % (r.stderr.strip().splitlines() or ["?"])[-1])
         return None
     for ln in lines:
         if ln.startswith("FAIL"):
             print("    " + ln)
-    print("  power gate: %d FAIL, %d WARN of %d power paths (%s)"
-          % (nf, nw, sum(ln[:4] in ("FAIL", "WARN", "PASS") for ln in lines),
+    print("  power gate: %d FAIL, %d OPEN (close_last's), %d WARN of %d power paths (%s)"
+          % (nf, no, nw, sum(ln[:4] in ("FAIL", "WARN", "PASS", "OPEN") for ln in lines),
              os.path.basename(stem) + ".power_gate.txt"))
     return nf, nw
 

@@ -1,10 +1,11 @@
-"""rasterpath.py GERBER_DIR BOARD RES_MM --specs SPECS.json      (the pre-order gate)
+"""rasterpath.py GERBER_DIR BOARD RES_MM --specs SPECS.json [--open-ok]  (the pre-order gate)
    rasterpath.py GERBER_DIR BOARD RES_MM "NAME:LAYERS@x,y>LAYERS@x,y:amps" ...   (one-off points)
 
 --specs takes power_specs.py's JSON (every quality.power_paths entry: both ends as the part's
 pads on the net, the width the current needs, inner layers scaled to outer-equivalent) and
 prints PASS / WARN / FAIL per path from widepath.judge -- the model is described there. Exit 1
-on any FAIL.
+on any FAIL. --open-ok (finish's pre-close gate only) reports a path with no copper at all as
+OPEN, not FAIL (widepath.judge open_is_fail); the pre-order gate never passes it.
 
 Widest (maximin) copper path between two points on ORDERED gerbers, no nets needed.
 Each copper layer is rasterised exactly as fabbed (traces, flashes, pour regions); layers
@@ -206,16 +207,19 @@ if sys.argv[4] == "--specs":
     shape = next(iter(width.values())).shape
     # KiCad y runs down the board, gerber y up: a board point (x, y) is gerber (x, -y)
     gpx = lambda q: px(q[0], -q[1])
-    n = {"PASS": 0, "WARN": 0, "FAIL": 0}
+    open_is_fail = "--open-ok" not in sys.argv[6:]
+    n = {"PASS": 0, "WARN": 0, "FAIL": 0, "OPEN": 0}
     for sp in data["specs"]:
         A = widepath.end_masks(shape, {k: [[gpx(q) for q in p] for p in ps] for k, ps in sp["a"].items()})
         B = widepath.end_masks(shape, {k: [[gpx(q) for q in p] for p in ps] for k, ps in sp["b"].items()})
-        r = widepath.judge(width, hole_px, A, B, RES, sp["need"])
+        r = widepath.judge(width, hole_px, A, B, RES, sp["need"], open_is_fail=open_is_fail)
         n[r["verdict"]] += 1
         print("%s %-44s %5.2f A  %.2f mm (wants %.2f)  neck %s" % (
             r["verdict"], sp["name"], sp["amps"], r["width"], sp["need"],
             "%.2f mm" % r["neck"] if r["neck"] != float("inf") else "-"), flush=True)
-    print("rasterpath: %d FAIL, %d WARN, %d PASS of %d power paths" % (n["FAIL"], n["WARN"], n["PASS"], len(data["specs"])))
+    print("rasterpath: %d FAIL, %s%d WARN, %d PASS of %d power paths"
+          % (n["FAIL"], "" if open_is_fail else "%d OPEN, " % n["OPEN"], n["WARN"], n["PASS"],
+             len(data["specs"])))
     sys.stdout.flush()
     os._exit(1 if n["FAIL"] else 0)
 

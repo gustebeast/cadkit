@@ -263,8 +263,12 @@ def _crop(width, holes, A, B, res):
     return cw, ch, {k: m[sl] for k, m in A.items()}, {k: m[sl] for k, m in B.items()}
 
 
-def judge(width, holes, A, B, res, need):
-    """{width, neck, verdict} for one path. A, B: {layer: bool mask} of the end pads."""
+def judge(width, holes, A, B, res, need, open_is_fail=True):
+    """{width, neck, verdict} for one path. A, B: {layer: bool mask} of the end pads.
+
+    open_is_fail: a path with NO copper between its ends is FAIL (the pre-order gate: a power
+    net still open at order time blocks the order) or OPEN (finish's pre-close gate,
+    PCBFLOW_POWER_GATE: an unrouted net is close_last's to close, and the final gate judges it)."""
     # the ends count as infinitely wide: the path is measured from the pads' edges
     saved = {}
     for E in (A, B):
@@ -279,7 +283,7 @@ def judge(width, holes, A, B, res, need):
             width[k] = a
     w = bottleneck(cw, ch, cA, cB, res)
     if w <= 0.0:
-        return dict(width=0.0, neck=float("inf"), verdict="FAIL")
+        return dict(width=0.0, neck=float("inf"), verdict="FAIL" if open_is_fail else "OPEN")
     if w >= need:
         return dict(width=w, neck=0.0, verdict="PASS")
     n = neck_length(cw, ch, cA, cB, res, w, need)
