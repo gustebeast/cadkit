@@ -1953,9 +1953,15 @@ def pin_escapes(rule, P, notes=None):
         half_len, half_w = max(hx, hy), min(hx, hy)
         if half_len < 1.5 * half_w:
             continue                             # a land, not a pin: no axis to escape along
-        px_, py_ = P.at(ref)[:2]
-        if (cx - px_) * ux + (cy - py_) * uy < 0:
-            ux, uy = -ux, -uy                    # outward: away from the part's centre
+        # toward the band's other end pins: a 3.4 mm power pin runs through its package, so "away
+        # from the part's centre" picked the wrong end for U205.7/.11 (esc_pre2)
+        oth = [P.pad(*k_.split(".", 1)) for k_ in rule.get("along", ()) if k_.split(".", 1)[0] != ref]
+        if oth:
+            tx, ty = sum(o_[0] for o_ in oth) / len(oth), sum(o_[1] for o_ in oth) / len(oth)
+        else:
+            tx, ty = 2 * cx - P.at(ref)[0], 2 * cy - P.at(ref)[1]
+        if (tx - cx) * ux + (ty - cy) * uy < 0:
+            ux, uy = -ux, -uy
         # the nearest other-net pad of the same part: its lateral gap and the pitch
         gap, pitch = None, None
         for o in p["pads"]:
