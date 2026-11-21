@@ -1979,8 +1979,10 @@ def pin_escapes(rule, P, notes=None):
                 gap, pitch = g_, d
         if gap is None or gap >= 2 * zc:
             continue
-        # +0.3: the fill reaches ~0.43 past a 0.5-pitch pin, so the band needs some stub to land on
-        beyond = min(math.sqrt(max(zc * zc - max(gap, 0.0) ** 2, 0.0)) + 0.3, 2.0 * pitch)
+        # the full 2 x pitch the gate exempts (less 0.05): at +0.3 past the neighbours' clearance the
+        # fill still met U221.7/.8's stubs in a 0.34 mm funnel between the row's end pins (esc_pre4)
+        beyond = max(min(math.sqrt(max(zc * zc - max(gap, 0.0) ** 2, 0.0)) + 0.3, 2.0 * pitch),
+                     2.0 * pitch - 0.05)
 
         # the stub's run beyond the pad must clear every other-net pad of the part (0.2): the
         # target-facing end of U221.7 ran across U221.9, its exposed GND pad (esc_pre3)
