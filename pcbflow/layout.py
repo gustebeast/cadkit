@@ -4719,7 +4719,6 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
                  and abs(tr.GetPosition().y - c.y) < pcbnew.FromMM(12)]
         # ...and off other nets' escape stubs and frozen bands (notes: laid after this pass). Two of
         # +5V_BB's field vias landed on the end of VIN_CM5's pin U205.7 and cut its band off (esc_pre7)
-        from matplotlib.path import Path as _MPath
         _kh = "%s.%s" % (pad.GetParentFootprint().GetReference(), pad.GetNumber())
         _segs, _polys, _send = [], [], None
         for e_ in lobe.get("escapes") or ():
@@ -4731,7 +4730,7 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
         for zz in lobe.get("bands") or ():
             if zz["net"] != net and zz.get("poly") and _LAYERS.get(zz["layer"]) in (lid, _bl):
                 _pp = [(lambda v_: (v_.x, v_.y))(_to_board(x_, y_)) for x_, y_ in zz["poly"]]
-                _polys.append((_MPath(_pp), _pp))
+                _polys.append(_pp)
 
         def _seg_d(x, y, ax, ay, bx, by):
             dx, dy = bx - ax, by - ay
@@ -4742,8 +4741,13 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
             for ax, ay, bx, by, hw in _segs:
                 if _seg_d(x, y, ax, ay, bx, by) - hw < _far:
                     return False
-            for pth, pp in _polys:
-                if pth.contains_point((x, y)):
+            for pp in _polys:
+                ins = False                       # even-odd: KiCad's python has no matplotlib
+                for i in range(len(pp)):
+                    (ax, ay), (bx, by) = pp[i - 1], pp[i]
+                    if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / float(by - ay):
+                        ins = not ins
+                if ins:
                     return False
                 if min(_seg_d(x, y, *pp[i - 1], *pp[i]) for i in range(len(pp))) < _far:
                     return False
