@@ -1772,6 +1772,59 @@ def pour_around(rule, P, notes=None, amps=None):
                 flab.append("%s.%s" % (ref, q["num"]))
                 dfor[i0:i1, j0:j1] = np.minimum(dfor[i0:i1, j0:j1], dq)
                 pads_[i0:i1, j0:j1] |= dq <= AROUND_CLEAR + 1e-9
+    # the other bands on this layer: their end pins (pads on any side) and their drawn outlines
+    # are walls like a foreign pad (place_flow passes them)
+    # the band's own end pins get their ring whatever side they are on: a B.Cu trunk's ends are
+    # F.Cu lands, which the side filter above skips
+    for key in rule.get("along", ()):
+        ref, num = key.split(".", 1)
+        p = P.parts.get(ref)
+        if p is None or ref not in P.pl:
+            continue
+        for q in p["pads"]:
+            if q["num"] != num:
+                continue
+            cx, cy = P.world(ref, [q["xy"]])[0]
+            hx, hy = q["size"][0] / 2.0, q["size"][1] / 2.0
+            ang = math.radians(P.at(ref)[2] + float(q.get("rot") or 0.0))
+            ca, sa = math.cos(ang), math.sin(ang)
+            ux, uy = X[None, :] - cx, Y[:, None] - cy
+            lx, ly = np.abs(ux * ca + uy * sa), np.abs(-ux * sa + uy * ca)
+            own |= np.hypot(np.maximum(lx - hx, 0.0), np.maximum(ly - hy, 0.0)) <= m_own + 1e-9
+    for key in rule.get("_avoid_pins", ()):
+        ref, num = key.split(".", 1)
+        p = P.parts.get(ref)
+        if p is None or ref not in P.pl:
+            continue
+        for q in p["pads"]:
+            if q["num"] != num:
+                continue
+            cx, cy = P.world(ref, [q["xy"]])[0]
+            hx, hy = q["size"][0] / 2.0, q["size"][1] / 2.0
+            ang = math.radians(P.at(ref)[2] + float(q.get("rot") or 0.0))
+            ca, sa = math.cos(ang), math.sin(ang)
+            ux, uy = X[None, :] - cx, Y[:, None] - cy
+            lx, ly = np.abs(ux * ca + uy * sa), np.abs(-ux * sa + uy * ca)
+            dq = np.hypot(np.maximum(lx - hx, 0.0), np.maximum(ly - hy, 0.0))
+            closer = dq < dfor
+            fid[closer] = len(flab)
+            flab.append(key)
+            dfor = np.minimum(dfor, dq)
+            pads_ |= dq <= AROUND_CLEAR + 1e-9
+    if rule.get("_avoid_polys"):
+        from matplotlib.path import Path as _Path
+        gx_, gy_ = np.meshgrid(X, Y)
+        pts_ = np.column_stack([gx_.ravel(), gy_.ravel()])
+        for pg in rule["_avoid_polys"]:
+            m_ = _Path(pg).contains_points(pts_).reshape(ny, nx)
+            if not m_.any():
+                continue
+            dq = distance_transform_edt(~m_) * g
+            closer = dq < dfor
+            fid[closer] = len(flab)
+            flab.append("band")
+            dfor = np.minimum(dfor, dq)
+            pads_ |= dq <= AROUND_CLEAR + 1e-9
     # ⚠ THE BAND WAS 0.6 mm WHERE IT MATTERED (brain_board rPS_g1, 2026-11-21): the walls left the
     # centreline any gap AROUND_NECK wide, so VIN_BRAIN's frozen band ran 1.15 mm (wants 2.61) past
     # C326 and wandered 84 mm (306 mm2 of frozen copper, 55 router opens). The centreline now keeps

@@ -256,13 +256,28 @@ def _pours(notes, parts, pl, rules, base_zones):
     mine = {(r["net"], r["layer"]) for r in rules if r["kind"] == "pour"}
     base_zones = [z for z in base_zones if not (isinstance(z, dict) and (z.get("net"), z.get("layer")) in mine)]
     zones, out, pv = list(base_zones), [], []
+    bands = []                          # (net, layer, poly) of the around bands drawn so far
     for r in rules:
         if r["kind"] != "pour":
             continue
         poly = pi.pour_poly(r, P, notes_r, amps_of(r))
         if poly is not None and r.get("around") and not r.get("region"):
             # opt-in (auto_pour `around`): the band goes round other nets' pads (pour_around)
-            ar = pi.pour_around(r, P, notes_r, amps_of(r))
+            # ...and round the OTHER bands on its layer: their end pins (a B.Cu trunk's lands are
+            # F.Cu pads, invisible to the pad walls -- VIN_SW's band from Q202.2 took the room
+            # VIN_BRAIN's from Q202.3 needed) and the bands already drawn
+            ra = dict(r, _avoid_pins=[x for o in rules if o["kind"] == "pour" and o.get("around")
+                                      and o["layer"] == r["layer"] and o["net"] != r["net"]
+                                      for x in o.get("along", ())],
+                      _avoid_polys=[pg for n_, l_, pg in bands if l_ == r["layer"] and n_ != r["net"]])
+            ar = pi.pour_around(ra, P, notes_r, amps_of(r))
+            if ar is not None:
+                bands.append((r["net"], r["layer"], ar))
+                lst = getattr(pi.pour_around, "last", None)
+                if lst:
+                    out.append("%s on %s: band %.1f mm long, neck %.2f of %.2f mm wanted%s" % (
+                        r["net"], r["layer"], lst.get("length", 0), lst["neck"], lst["need"],
+                        (" -- pinched by " + " ".join(lst["pinch"][:10])) if lst.get("pinch") else ""))
             if ar is None:
                 out.append("%s on %s: no band round the other nets' pads reaches every pin -- "
                            "the hull kept" % (r["net"], r["layer"]))
@@ -300,7 +315,8 @@ def _pours(notes, parts, pl, rules, base_zones):
         # via array sized to the current -- layout._pour_pad_vias
         if (r.get("pad_vias") or r.get("auto_amps") is not None) and r.get("along") and amps_of(r):
             pv.append({"net": r["net"], "layer": r["layer"], "pads": list(r["along"]),
-                       "amps": amps_of(r), "width_mm": pi.width_for(amps_of(r), pi.design_dt(notes))})
+                       "amps": amps_of(r), "width_mm": pi.width_for(amps_of(r), pi.design_dt(notes)),
+                       **({"field": dict(r["field"], frozen=bool(r.get("frozen")))} if r.get("field") else {})})
         f = pi.pour_foreign(r, P, poly)
         out.append("%s on %s %s: %d corner(s), %s" % (
             r["net"], r["layer"], ("region " + r["region"]) if r.get("region") else "along " + "-".join(r["along"]),

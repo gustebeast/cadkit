@@ -4525,10 +4525,23 @@ def _pour_pad_vias(board, specs, via_d=0.6, via_drill=0.3, clr=0.2, hole_gap=0.4
     thick = pcbnew.ToMM(board.GetDesignSettings().GetBoardThickness()) or 1.6
     one = math.pi * (via_drill / 2.0) ** 2 * thick         # mm3 one barrel holds
     out = []
-    for s in specs:
-        want = int(math.ceil(float(s["width_mm"]) / barrel - 1e-9))
+    # field specs last: their sites keep clear of the vias every other pour already put down
+    # (VIN_SW's four in Q202.2 cut VIN_BRAIN's B.Cu lobe beside Q202.3 when they came after it)
+    for s in sorted(specs, key=lambda s_: bool(s_.get("field"))):
+        # ⚠ A TRUNK END IS A VIA FIELD, NOT A BRIDGE (brain_board rPS_g1, 2026-11-21): VIN_BRAIN's B.Cu
+        # trunk had 4 of 4 vias at Q202.3, but the 2.3 x 3.1 mm bridge joining them to the land is
+        # narrower than the 2.65 mm the current wants, so the gate saw ONE barrel (0.67 mm) at the
+        # wanted width. `field` (a pour rule's, via place_flow): one spare barrel, 0.4 mm drill where
+        # the field fits it, and the bridge drawn as a LOBE -- the hull grown by width/2, on the land's
+        # layer AND the pour's, frozen when the band is -- so every barrel sits in full-width copper.
+        fld = s.get("field") or {}
+        barrel = math.pi * via_drill * 25.0 / 35.0
+        want = int(math.ceil(float(s["width_mm"]) / barrel - 1e-9)) + int(fld.get("spare", 0))
         lid = board.GetLayerID(s["layer"])
+        lobe = dict(need=float(s["width_mm"]), band=lid, frozen=bool(fld.get("frozen"))) if fld else None
         for key in s["pads"]:
+            barrel = math.pi * via_drill * 25.0 / 35.0       # per land: a 0.4 field resets them
+            want = int(math.ceil(float(s["width_mm"]) / barrel - 1e-9)) + int(fld.get("spare", 0))
             ref, num = key.split(".", 1)
             fp = fps.get(ref)
             pad = next((p for p in fp.Pads() if p.GetNumber() == num), None) if fp else None
@@ -4542,11 +4555,21 @@ def _pour_pad_vias(board, specs, via_d=0.6, via_drill=0.3, clr=0.2, hole_gap=0.4
                 # barrel against 7.19 asked. The count is the current's: ceil(IPC width / barrel)
                 # vias round the land, joined to it by the spill's same-net pour on the land's
                 # layer -- the bridge -- in up to SPILL_SMALL_ROWS rows.
-                if small_spill and not filled:
+                if (small_spill or fld) and not filled:
                     got = []
-                    n_ = _spill_vias(board, pad, s["net"], want, holes, foreign, via_d, via_drill, clr,
-                                     hole_gap, pitch, zone_clr, rows=SPILL_SMALL_ROWS, outline=outline,
-                                     placed_out=got)
+                    vd_, vr_, pt_ = via_d, via_drill, pitch
+                    if fld.get("drill"):
+                        dr = float(fld["drill"])
+                        dd = dr + (via_d - via_drill)
+                        b4 = math.pi * dr * 25.0 / 35.0
+                        w4 = int(math.ceil(float(s["width_mm"]) / b4 - 1e-9)) + int(fld.get("spare", 0))
+                        p4 = pcbnew.FromMM(max(dd + clr, dr + hole_gap + 0.01))
+                        if _spill_vias(board, pad, s["net"], w4, list(holes), foreign, dd, dr, clr, hole_gap,
+                                       p4, zone_clr, rows=SPILL_SMALL_ROWS, outline=outline, dry=True) >= w4:
+                            vd_, vr_, pt_, want, barrel = dd, dr, p4, w4, b4
+                    n_ = _spill_vias(board, pad, s["net"], want, holes, foreign, vd_, vr_, clr,
+                                     hole_gap, pt_, zone_clr, rows=SPILL_SMALL_ROWS, outline=outline,
+                                     placed_out=got, lobe=lobe)
                     if n_:
                         bb_ = pad.GetBoundingBox()
                         e_ = via_d / 2.0 + 0.1
@@ -4608,7 +4631,7 @@ def _pour_pad_vias(board, specs, via_d=0.6, via_drill=0.3, clr=0.2, hole_gap=0.4
             if not filled and made < want:
                 spilled = _spill_vias(board, pad, s["net"], want - made, holes, foreign,
                                       via_d, via_drill, clr, hole_gap, pitch, zone_clr,
-                                      outline=outline)
+                                      outline=outline, lobe=lobe)
                 made += spilled
             out.append("%s: %d of %d via(s) in the land to %s on %s (%.2f mm asked, %.2f a barrel)%s"
                        % (key, made, want, s["net"], s["layer"], float(s["width_mm"]), barrel,
@@ -4620,11 +4643,34 @@ def _pour_pad_vias(board, specs, via_d=0.6, via_drill=0.3, clr=0.2, hole_gap=0.4
     return out
 
 
+def _hull_pts(bb, placed, e):
+    """Convex hull of a land's box and an e-grown 16-gon round each via (board units)."""
+    import math
+    pts = [(bb.GetLeft(), bb.GetTop()), (bb.GetRight(), bb.GetTop()),
+           (bb.GetRight(), bb.GetBottom()), (bb.GetLeft(), bb.GetBottom())]
+    for x, y in placed:
+        pts += [(x + e * math.cos(a), y + e * math.sin(a)) for a in [k * math.pi / 8 for k in range(16)]]
+    pts = sorted(set((int(x), int(y)) for x, y in pts))
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for q in pts:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], q) <= 0:
+            lo.pop()
+        lo.append(q)
+    for q in reversed(pts):
+        while len(hi) >= 2 and cross(hi[-2], hi[-1], q) <= 0:
+            hi.pop()
+        hi.append(q)
+    return lo[:-1] + hi[:-1]
+
+
 SPILL_SMALL_ROWS = 3   # rows round a small land its bridged via array may take (pour_spill_small)
 
 
 def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_gap, pitch,
-                zone_clr=None, rows=2, outline=None, placed_out=None):
+                zone_clr=None, rows=2, outline=None, placed_out=None, dry=False, lobe=None):
     """Up to `n` vias of `net` in rows round `pad`'s edge, joined to it by a small pour on
     the pad's layer (see _pour_pad_vias). Returns how many it placed; `holes` grows.
 
@@ -4656,6 +4702,20 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
         return hit and near >= m_edge
     others = [q for fp in board.GetFootprints() for q in fp.Pads() if q.GetNetname() != net]
     keep = [z for z in board.Zones() if z.GetIsRuleArea() and z.GetDoNotAllowVias()]
+    # ⚠ A FIELD BARREL COUNTS ONLY IN FULL-WIDTH COPPER (brain_board tr_pre2, 2026-11-21): R112.2's
+    # spill put 4 vias round the land nearest-first, two on R112.1's side, where the lobe cut back
+    # for R112.1's clearance is under 2.65 mm wide -- the gate counted 2 of 5. In a lobe a site
+    # must sit width/2 + the zone clearance off every other net's pad on either layer.
+    if lobe:
+        rows = max(rows, 4)
+        _zc = pcbnew.FromMM(float(zone_clr if zone_clr is not None else 0.5))
+        _far = pcbnew.FromMM(lobe["need"] / 2.0 + 0.25) + _zc
+        _bl = lobe["band"]
+        _lob = [q.GetBoundingBox() for q in others if q.IsOnLayer(lid) or q.IsOnLayer(_bl)]
+        _lob += [tr.GetBoundingBox() for tr in board.GetTracks()
+                 if tr.GetClass() == "PCB_VIA" and tr.GetNetname() != net
+                 and abs(tr.GetPosition().x - c.x) < pcbnew.FromMM(12)
+                 and abs(tr.GetPosition().y - c.y) < pcbnew.FromMM(12)]
     sites = []
     for k in range(rows):
         off = r + pcbnew.FromMM(0.25) + k * pitch          # via centre beyond the land's box
@@ -4691,6 +4751,13 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
             continue
         if any(z.Outline().Contains(pt) for z in keep):
             continue
+        if lobe and any(math.hypot(max(qb.GetLeft() - x, 0, x - qb.GetRight()),
+                                   max(qb.GetTop() - y, 0, y - qb.GetBottom())) < _far for qb in _lob):
+            continue
+        if dry:
+            holes.append((x, y, pcbnew.FromMM(via_drill / 2.0)))
+            placed.append((x, y))
+            continue
         v = pcbnew.PCB_VIA(board)
         v.SetPosition(pt)
         v.SetWidth(pcbnew.FromMM(via_d))
@@ -4700,10 +4767,71 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
         board.Add(v)
         holes.append((x, y, pcbnew.FromMM(via_drill / 2.0)))
         placed.append((x, y))
+    if dry:
+        return len(placed)
     if placed_out is not None:
         placed_out.extend(placed)
     if not placed:
         return 0
+    if lobe:
+        # the lobe: grown by width/2 round every barrel so each sits in full-width copper; a frozen
+        # outline over a foreign pad would wall in that pad's escape, so those are cut out below
+        zc = pcbnew.FromMM(float(zone_clr if zone_clr is not None else 0.5))
+        bl = lobe["band"]
+        near_ = [q for fp in board.GetFootprints() for q in fp.Pads()
+                 if q.GetNetname() != net and (q.IsOnLayer(lid) or q.IsOnLayer(bl))
+                 and abs(q.GetPosition().x - c.x) < pcbnew.FromMM(12)
+                 and abs(q.GetPosition().y - c.y) < pcbnew.FromMM(12)]
+        # full growth, then every other net's pad on that layer cut out with the zone's clearance:
+        # the shunt's own other end (R112.1 beside R112.2) must not shrink the whole lobe
+        # +0.25: a barrel exactly width/2 inside the edge measured 2.54 of 2.61 (tr_pre4)
+        e = max(r + pcbnew.FromMM(0.1), pcbnew.FromMM(lobe["need"] / 2.0 + 0.25))
+        hull = _hull_pts(bb, placed, e)
+        kept_a = []
+        for L_ in ([lid, bl] if bl != lid else [lid]):
+            sp = pcbnew.SHAPE_POLY_SET()
+            sp.NewOutline()
+            for x, y in hull:
+                sp.Append(int(x), int(y))
+            cut = pcbnew.SHAPE_POLY_SET()
+            for q in near_:
+                if q.IsOnLayer(L_):
+                    q.TransformShapeToPolygon(cut, L_, int(zc), pcbnew.FromMM(0.005), pcbnew.ERROR_OUTSIDE)
+            if cut.OutlineCount():
+                try:
+                    sp.BooleanSubtract(cut)
+                except TypeError:
+                    sp.BooleanSubtract(cut, pcbnew.SHAPE_POLY_SET.PM_FAST)
+            best, ba = None, -1.0
+            for i in range(sp.OutlineCount()):
+                o = sp.Outline(i)
+                hit = sum(1 for x, y in placed if o.PointInside(pcbnew.VECTOR2I(int(x), int(y))))
+                a_ = abs(o.Area())
+                if (hit, a_) > (0, ba) if best is None else (hit, a_) > best[1]:
+                    best, ba = (o, (hit, a_)), a_
+            if best is None:
+                continue
+            o = best[0]
+            kept_a.append(pcbnew.ToMM(pcbnew.ToMM(abs(o.Area()))))
+            z = pcbnew.ZONE(board)
+            z.SetLayer(L_)
+            z.SetNet(pad.GetNet())
+            z.SetIsFilled(True)
+            z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+            z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
+            z.SetAssignedPriority(9)
+            if lobe.get("frozen"):
+                z.SetZoneName("frozen")
+            if zone_clr is not None:
+                z.SetLocalClearance(pcbnew.FromMM(float(zone_clr)))
+            ol = z.Outline()
+            ol.NewOutline()
+            for j in range(o.PointCount()):
+                ol.Append(o.CPoint(j).x, o.CPoint(j).y)
+            board.Add(z)
+        print("    lobe %s: %d via(s) %.1f drill, grown %.2f mm, other pads cut out, %s mm2" % (
+            net, len(placed), via_drill, pcbnew.ToMM(e), "/".join("%.1f" % a for a in kept_a)))
+        return len(placed)
     # the joining pour: hull of the land's box and each via's ring
     e = r + pcbnew.FromMM(0.1)
     pts = [(bb.GetLeft(), bb.GetTop()), (bb.GetRight(), bb.GetTop()),
