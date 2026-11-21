@@ -243,6 +243,30 @@ def _raise_widths(notes, parts, pl, keep=False):
     return out
 
 
+def _near_broken(rules, P, notes):
+    """(slack, line) for every HARD `near` rule the placement misses by more than 0.05 mm: the
+    part, the rule's index, the distance it sits at and the distance it wants."""
+    nb = []
+    for i_, r_ in enumerate(rules):
+        if r_["kind"] == "near" and r_.get("hard", True):
+            for s_, ref_, det in pi.check(r_, P, notes):
+                if s_ < -0.05:
+                    nb.append((s_, "NEAR BROKEN (hard) rule %d: %s %s, wants %g (%.2f mm) [%s]"
+                               % (i_, ref_, det, r_["max_mm"], s_, r_.get("src", ""))))
+    return nb
+
+
+def _near_gate(nb, place_only):
+    """⚠ A BROKEN HARD `near` STOPS THE FLOW (lead 2026-11-21): the placer seated C222 17.2 mm
+    from U205 against a hard 8 and C230 2.54 from U205.11 against a hard 1.5, said WARN and went
+    on to layout -- the arm was judged on a board that did not keep its own constraints. A hard
+    rule is a refusal, like BROKEN keepouts: 2 = stop. --place-only (an A/B's evidence) still
+    only reports; PCBFLOW_NEAR_BROKEN_OK=1 is for replaying an old board as it was."""
+    if not nb or place_only or os.environ.get("PCBFLOW_NEAR_BROKEN_OK", "0") == "1":
+        return None
+    return 2
+
+
 def _pours(notes, parts, pl, rules, base_zones):
     """notes["zones"] = the input's own zones + one per `pour` rule at the placed pins
     (place_intent.pour_poly), priority 1 by default so it wins its region over a board-wide
@@ -569,13 +593,7 @@ def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, k
     # ⚠ A BROKEN HARD `near` IS SAID, NOT LEFT TO A SIDE EFFECT (output_board mN, 2026-11-14):
     # "U17 within 30 of FL3" ended 39.6 mm and the report showed only a CHAIN warning about
     # it; the board went on to a 30-minute route with its USB pairs as long as before.
-    nb = []
-    for i_, r_ in enumerate(rules):
-        if r_["kind"] == "near" and r_.get("hard", True):
-            for s_, ref_, det in pi.check(r_, P_k, notes_k):
-                if s_ < -0.05:
-                    nb.append((s_, "NEAR BROKEN (hard) rule %d: %s %s, wants %g (%.2f mm) [%s]"
-                               % (i_, ref_, det, r_["max_mm"], s_, r_.get("src", ""))))
+    nb = _near_broken(rules, P_k, notes_k)
     # ⚠ A HELD PART CANNOT KEEP A HARD RULE IT WAS NEVER ASKED TO (output_board mP / mQ, 2026-11-15):
     # every part was pinned `fixed` where fin_mO left it, so C124 sat 4.6 mm from U1.62 against
     # a HARD 3 mm rule and no placer could move it -- one WARN among fourteen, and quality A2
@@ -594,6 +612,12 @@ def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, k
         floor.append(w_)
     if len(nb) > 12:
         floor.append("NEAR BROKEN (hard): %d more" % (len(nb) - 12))
+    if _near_gate(nb, place_only):
+        say("NEAR BROKEN hard rules -- the flow stops before layout: " + " | ".join(x[1] for x in sorted(nb)[:8]))
+        _report(fd, base, rules, init_log, [], [], None, None, None, why, T,
+                refused="intent check: NEAR BROKEN hard rules\n" + "\n".join(x[1] for x in sorted(nb)[:20]),
+                floor=floor, room=room)
+        return 2
     if place_only:
         # --place-only: a placement A/B across boards (a placer change's evidence) needs
         # NO ROOM, BROKEN and NEAR BROKEN, not a route -- minutes per board instead of an hour
