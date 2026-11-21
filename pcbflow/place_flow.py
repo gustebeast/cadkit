@@ -273,7 +273,7 @@ def _pours(notes, parts, pl, rules, base_zones):
             area = abs(sum(poly[i][0] * poly[i - 1][1] - poly[i - 1][0] * poly[i][1]
                            for i in range(len(poly)))) / 2.0
             if ow and ol and area > r["max_frac"] * ow * ol:
-                w = pi.width_for(r["auto_amps"])
+                w = pi.width_for(r["auto_amps"], pi.design_dt(notes))
                 nw = notes.setdefault("net_widths", {})
                 nw[r["net"]] = max(nw.get(r["net"], 0.0), w)
                 out.append("%s on %s: auto pour would cover %.0f %% of the board (max %.0f %%) -- "
@@ -299,7 +299,7 @@ def _pours(notes, parts, pl, rules, base_zones):
         # via array sized to the current -- layout._pour_pad_vias
         if (r.get("pad_vias") or r.get("auto_amps") is not None) and r.get("along") and amps_of(r):
             pv.append({"net": r["net"], "layer": r["layer"], "pads": list(r["along"]),
-                       "amps": amps_of(r), "width_mm": pi.width_for(amps_of(r))})
+                       "amps": amps_of(r), "width_mm": pi.width_for(amps_of(r), pi.design_dt(notes))})
         f = pi.pour_foreign(r, P, poly)
         out.append("%s on %s %s: %d corner(s), %s" % (
             r["net"], r["layer"], ("region " + r["region"]) if r.get("region") else "along " + "-".join(r["along"]),

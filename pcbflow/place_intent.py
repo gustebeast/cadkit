@@ -1553,7 +1553,7 @@ def pour_poly(rule, P, notes, amps=None):
         return None
     w = rule.get("width_mm")
     if w is None:
-        w = max(2.0, 1.5 * width_for(amps)) if amps else 2.0
+        w = max(2.0, 1.5 * width_for(amps, design_dt(notes))) if amps else 2.0
     r = float(w) / 2.0
     pts = np.array([(float(p[0]) + r * math.cos(a), float(p[1]) + r * math.sin(a))
                     for p in pins for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)])
@@ -1710,7 +1710,7 @@ def pour_around(rule, P, notes=None, amps=None):
         return None
     w = rule.get("width_mm")
     if w is None:
-        w = max(2.0, 1.5 * width_for(amps)) if amps else 2.0
+        w = max(2.0, 1.5 * width_for(amps, design_dt(notes))) if amps else 2.0
     w = float(w)
     g = AROUND_GRID
     pa = np.array(pins)
@@ -1820,6 +1820,17 @@ def _simplify(pts, tol):
     return [tuple(a[k]) for k in sorted(keep)]
 
 
+def design_dt(notes):
+    """The board's design temperature rise for copper sizing: quality.temp_rise_c, else 10 C.
+
+    ⚠ THE POURS SIZED AT 10 C WHATEVER THE BOARD SAID (brain_board rPS_t1, 2026-11-20): the
+    brain moved to a 20 C design rise (BRAIN_POWER_SIZING), the router and the gate read it
+    from quality.temp_rise_c, but width_for's 10 C default sized every pour band and every
+    land's via array -- a 6.5 A land asked 4 barrels for 2.61 mm where 2.61 / 0.67 is 4 but
+    3.97 / 0.67 is 6, and the bands drew wider than the layer had room for."""
+    return float(((notes or {}).get("quality") or {}).get("temp_rise_c") or 10.0)
+
+
 def width_for(amps, dT=10.0, oz=1.0, inner=False, min_mm=0.2):
     """IPC-2221 track width (mm) for a current: I = k dT^0.44 A^0.725, A in mil^2, k 0.048
     outer / 0.024 inner, 1 oz = 1.378 mil. Rounded up to 0.05 mm, never under min_mm."""
@@ -1871,7 +1882,7 @@ def auto_pour(rules, parts, notes=None):
             if len(set(pp)) >= 2:
                 along = sorted(set(pp))
             layer = (a.get("layers_by_net") or {}).get(r["net"], a["layer"])
-            w = float(a.get("width_mm") or max(3.0, width_for(float(r["amps"]))))
+            w = float(a.get("width_mm") or max(3.0, width_for(float(r["amps"]), design_dt(notes))))
             # ⚠ THE BAND LOSES ITS FILL CLEARANCE ON EACH SIDE (brain_board mV0, 2026-11-16):
             # 5 A bands drawn 3.0 mm (IPC 2.77) filled 1.1-2.4 mm wide where other nets'
             # escapes ran along them -- 0.5 mm of zone clearance off each side took the IPC
@@ -1881,7 +1892,7 @@ def auto_pour(rules, parts, notes=None):
                 clr = float((notes or {}).get("zone_clearance") or 0.5)
                 # outer-layer IPC as above, on every layer: inner IPC for 10 A is 18.8 mm, a
                 # plane not a band (In2's 10 A bands closed at 7.2)
-                w = max(w, round(math.ceil((width_for(float(r["amps"])) + 2 * clr) / 0.05 - 1e-9) * 0.05, 2))
+                w = max(w, round(math.ceil((width_for(float(r["amps"]), design_dt(notes)) + 2 * clr) / 0.05 - 1e-9) * 0.05, 2))
             out.append(dict(kind="pour", net=r["net"], layer=layer, along=along, width_mm=w,
                             why="auto_pour: %s at %.1f A -- %s" % (r["net"], float(r["amps"]), r["why"]),
                             src=r.get("src", ""), hard=False, auto_amps=float(r["amps"]),
