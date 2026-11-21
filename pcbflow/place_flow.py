@@ -276,7 +276,7 @@ def _pours(notes, parts, pl, rules, base_zones):
                 # fine-pitch end pins get a declared escape stub the band takes over from
                 for e_ in pi.pin_escapes(r, P, notes):
                     notes.setdefault("tracks", []).append([e_["net"], e_["layer"], e_["width"], e_["pts"]])
-                    notes.setdefault("pin_escapes", []).append(e_)
+                    notes.setdefault("band_escapes", []).append(e_)
                     out.append("%s: escape stub %.2f wide, %.2f past the pad (pitch %.2f)" % (
                         e_["key"], e_["width"], e_["beyond"], e_["pitch"]))
                 lst = getattr(pi.pour_around, "last", None)

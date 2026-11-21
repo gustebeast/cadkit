@@ -31,10 +31,10 @@ def _to_b(x, y):
 
 
 def _escape_polys(notes, ref, net, lid):
-    """{layer key: [polygon]} of the declared pin-escape stubs (place_intent.pin_escapes) of `ref`
+    """{layer key: [polygon]} of the declared pin-escape stubs (place_intent.pin_escapes, notes band_escapes) of `ref`
     on `net`, in board mm: the gate counts them as the pad (a stub no longer than 2 x pitch)."""
     out = {}
-    for e in (notes or {}).get("pin_escapes", ()) or ():
+    for e in (notes or {}).get("band_escapes", ()) or ():
         if e["net"] != net or e["key"].split(".", 1)[0] != ref or e.get("beyond", 0) > 2 * e.get("pitch", 0) + 1e-6:
             continue
         k = next((k for k, L in _CU if L == e["layer"] and k in lid), None)
