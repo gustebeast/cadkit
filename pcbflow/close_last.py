@@ -974,6 +974,7 @@ def _rip_one(board, stem, net, model, layers, layer_id, named, gap, tries, close
         soft.segs = [s for s in m.segs if softnet(s["net"])]
         soft.vias = [v for v in m.vias if softnet(v["net"])]
         soft.pads, soft.edges, soft.keepouts = [], [], []
+        soft.frozen = []          # a frozen power band is never ripped: it stays in `hard`
         for (l1, p1), (l2, p2), step in ends:
             if _clock() > deadline:
                 return None
