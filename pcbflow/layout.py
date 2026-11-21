@@ -4566,7 +4566,7 @@ def _pour_pad_vias(board, specs, via_d=0.6, via_drill=0.3, clr=0.2, hole_gap=0.4
                         w4 = int(math.ceil(float(s["width_mm"]) / b4 - 1e-9)) + int(fld.get("spare", 0))
                         p4 = pcbnew.FromMM(max(dd + clr, dr + hole_gap + 0.01))
                         if _spill_vias(board, pad, s["net"], w4, list(holes), foreign, dd, dr, clr, hole_gap,
-                                       p4, zone_clr, rows=SPILL_SMALL_ROWS, outline=outline, dry=True) >= w4:
+                                       p4, zone_clr, rows=SPILL_SMALL_ROWS, outline=outline, dry=True, lobe=lobe) >= w4:
                             vd_, vr_, pt_, want, barrel = dd, dr, p4, w4, b4
                     n_ = _spill_vias(board, pad, s["net"], want, holes, foreign, vd_, vr_, clr,
                                      hole_gap, pt_, zone_clr, rows=SPILL_SMALL_ROWS, outline=outline,
@@ -4717,6 +4717,37 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
                  if tr.GetClass() == "PCB_VIA" and tr.GetNetname() != net
                  and abs(tr.GetPosition().x - c.x) < pcbnew.FromMM(12)
                  and abs(tr.GetPosition().y - c.y) < pcbnew.FromMM(12)]
+        # ...and off other nets' escape stubs and frozen bands (notes: laid after this pass). Two of
+        # +5V_BB's field vias landed on the end of VIN_CM5's pin U205.7 and cut its band off (esc_pre7)
+        from matplotlib.path import Path as _MPath
+        _kh = "%s.%s" % (pad.GetParentFootprint().GetReference(), pad.GetNumber())
+        _segs, _polys, _send = [], [], None
+        for e_ in lobe.get("escapes") or ():
+            a_, b_ = _to_board(*e_["pts"][0]), _to_board(*e_["pts"][1])
+            if e_["key"] == _kh:
+                _send = (b_.x, b_.y)
+            elif e_["net"] != net:
+                _segs.append((a_.x, a_.y, b_.x, b_.y, pcbnew.FromMM(e_["width"] / 2.0)))
+        for zz in lobe.get("bands") or ():
+            if zz["net"] != net and zz.get("poly") and _LAYERS.get(zz["layer"]) in (lid, _bl):
+                _pp = [(lambda v_: (v_.x, v_.y))(_to_board(x_, y_)) for x_, y_ in zz["poly"]]
+                _polys.append((_MPath(_pp), _pp))
+
+        def _seg_d(x, y, ax, ay, bx, by):
+            dx, dy = bx - ax, by - ay
+            u = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / float(dx * dx + dy * dy or 1)))
+            return math.hypot(x - ax - u * dx, y - ay - u * dy)
+
+        def _off_others(x, y):
+            for ax, ay, bx, by, hw in _segs:
+                if _seg_d(x, y, ax, ay, bx, by) - hw < _far:
+                    return False
+            for pth, pp in _polys:
+                if pth.contains_point((x, y)):
+                    return False
+                if min(_seg_d(x, y, *pp[i - 1], *pp[i]) for i in range(len(pp))) < _far:
+                    return False
+            return True
     sites = []
     for k in range(rows):
         off = r + pcbnew.FromMM(0.25) + k * pitch          # via centre beyond the land's box
@@ -4730,7 +4761,8 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
         for j in range(1, ny - 1):
             y = y0 + j * (y1 - y0) / (ny - 1)
             sites += [(x0, y), (x1, y)]
-    sites.sort(key=lambda q: math.hypot(q[0] - c.x, q[1] - c.y))
+    _o = _send if (lobe and _send) else (c.x, c.y)      # a stubbed pin's field forms off the stub's end
+    sites.sort(key=lambda q: math.hypot(q[0] - _o[0], q[1] - _o[1]))
     placed = []
     for x, y in sites:
         if len(placed) >= n:
@@ -4751,6 +4783,8 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
                for tr in foreign):
             continue
         if any(z.Outline().Contains(pt) for z in keep):
+            continue
+        if lobe and not _off_others(x, y):
             continue
         if lobe and any(math.hypot(max(qb.GetLeft() - x, 0, x - qb.GetRight()),
                                    max(qb.GetTop() - y, 0, y - qb.GetBottom())) < _far for qb in _lob):
