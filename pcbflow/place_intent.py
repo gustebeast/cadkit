@@ -1725,8 +1725,12 @@ def pour_around(rule, P, notes=None, amps=None):
     # the width the band must hold where the current flows: the net's IPC width at the design
     # rise (what the power gate wants), never under AROUND_NECK
     need = max(AROUND_NECK, width_for(amps, design_dt(notes))) if amps else AROUND_NECK
-    m_own = AROUND_CLEAR + AROUND_NECK / 2.0
-    m_max = AROUND_CLEAR + need / 2.0
+    # ⚠ THE WALLS KEEP THE BOARD'S ZONE CLEARANCE, NOT 0.25 (brain_board esc_pre5, 2026-11-21): the
+    # centreline ran need/2 + 0.25 off other nets' pads, the fill then kept its 0.5 off them, and
+    # +5V_SW's band came out 0.34 mm (wants 0.51) near F202 -- the fill ate what the walls left
+    clr_ = max(AROUND_CLEAR, float((notes or {}).get("zone_clearance") or 0.5))
+    m_max = clr_ + need / 2.0
+    m_own = clr_ + AROUND_NECK / 2.0        # an own pin's ring must beat its neighbours' walls
     dfor = np.full((ny, nx), np.inf)    # distance to the nearest foreign pad (its rectangle)
     fid = np.full((ny, nx), -1, int)    # ...and which pad that is (index into flab)
     flab = []
@@ -1836,7 +1840,7 @@ def pour_around(rule, P, notes=None, amps=None):
                   min(max(int(round((px - x0) / g)), 0), nx - 1)]) for px, py in pins]
     for neck in sorted({need, max(AROUND_NECK, 0.75 * need), max(AROUND_NECK, 0.5 * need), AROUND_NECK},
                        reverse=True):
-        wall = dfor <= AROUND_CLEAR + neck / 2.0 + 1e-9
+        wall = dfor <= clr_ + neck / 2.0 + 1e-9
         free = ~wall | own
         # a cell costs 1, up to 3 near a wall: a wide corridor before a narrow one
         dw = distance_transform_edt(~wall) * g
@@ -1877,7 +1881,7 @@ def pour_around(rule, P, notes=None, amps=None):
     # where the centreline runs closer than the full width allows, and whose pads pinch it --
     # the parts a placement corridor would have to move
     lm = line.reshape(ny, nx)
-    pin_ = lm & (dfor <= AROUND_CLEAR + need / 2.0 + 1e-9) & ~own
+    pin_ = lm & (dfor <= clr_ + need / 2.0 + 1e-9) & ~own
     ii, jj = np.nonzero(pin_)
     pinch = sorted({flab[k] for k in fid[ii, jj] if k >= 0})
     pour_around.last = dict(net=rule["net"], need=round(need, 3), neck=round(neck, 3),
@@ -1935,13 +1939,14 @@ def pin_escapes(rule, P, notes=None):
     covers it, lead 2026-11-21); beyond it the full width applies. A local zone clearance under 0.5
     at 0.5 pitch was rejected: fab DRC and slivers between the pins."""
     zc = float((notes or {}).get("zone_clearance") or 0.5)
-    side = "B" if rule["layer"].startswith("B.") else "F"
     out = []
     for key in rule.get("along", ()):
         ref, num = key.split(".", 1)
         p = P.parts.get(ref)
-        if p is None or ref not in P.pl or (p.get("side", "F") != side):
+        if p is None or ref not in P.pl:
             continue
+        # the stub goes on the PIN's layer: a B.Cu trunk ends on F.Cu pins (+5V_BB at U205.11)
+        pin_layer = "B.Cu" if p.get("side", "F") == "B" else "F.Cu"
         mine = [q for q in p["pads"] if q["num"] == num]
         if not mine:
             continue
@@ -2006,7 +2011,7 @@ def pin_escapes(rule, P, notes=None):
             else:
                 continue
         x1, y1 = cx + ux * (half_len + beyond), cy + uy * (half_len + beyond)
-        out.append(dict(key=key, net=rule["net"], layer=rule["layer"], width=round(2 * half_w, 3),
+        out.append(dict(key=key, net=rule["net"], layer=pin_layer, width=round(2 * half_w, 3),
                         pts=[[round(cx, 3), round(cy, 3)], [round(x1, 3), round(y1, 3)]],
                         pitch=round(pitch, 3), beyond=round(beyond, 3)))
     return out
