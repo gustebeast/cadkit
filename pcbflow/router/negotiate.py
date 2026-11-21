@@ -1134,6 +1134,13 @@ class Router(CoupledMixin):
             neck_ok &= lane[0]
             np.multiply(cell, self.BAND_COST, out=cell, where=lane[1])
         cell[~(legal | neck_ok)] = np.inf
+        if getattr(m, "frozen_any", False):
+            # a frozen power band is a wall to every other net (model.frozen_net)
+            fz = m.frozen_net[sl]
+            fz_ban = (fz != 0) & (fz != nid)
+            cell[fz_ban] = np.inf
+        else:
+            fz_ban = None
         cell = cell.astype(np.float32, copy=False)
         walls = getattr(self, "_walls", None)
         if walls:
@@ -1174,6 +1181,8 @@ class Router(CoupledMixin):
         if lane is not None:
             vlegal = vlegal & lane[2]
         vcell = np.where(vlegal, (1.0 + hv) * (1.0 + pf * occv), np.inf).astype(np.float32)
+        if fz_ban is not None:
+            vcell[fz_ban.any(axis=0)] = np.inf       # a via is on every layer, the band's too
         if walls:
             for o in walls:
                 if o is net or not o.n_v:

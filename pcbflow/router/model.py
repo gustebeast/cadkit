@@ -69,6 +69,7 @@ class Model:
         self.keepouts = _keepouts(txt)
         self.pours = _pours(txt)
         self.whole = _pours(txt, named="whole")
+        self.frozen = _pours(txt, named="frozen")
         self.zone_rule = _zone_rules(txt)
         # where each pour's copper actually IS (its fill), net by net; the outline where
         # a pour has no fill yet. Plane joins aim here (negotiate build_nets/_to_plane).
@@ -316,6 +317,25 @@ class Model:
                 sub = self.whole_net[lid[L_], i0:i1, j0:j1]
                 sub[_in_poly(X, Y, pts)] = nid
         self.whole_any = bool(self.whole_net.any())
+        # ⚠ POWER FIRST: A FROZEN BAND IS A WALL, NOT A PRICE (brain_board pour arm, 2026-11-20):
+        # priced at REGION_COST, signal tracks crossed the F.Cu power bands and the refill
+        # shredded them -- VIN_SW's 3.65 mm band carried 1.09. A pour zone NAMED "frozen"
+        # (opt-in: a pour rule's `frozen`) is drawn before any signal and no other net's track
+        # or via may enter it on its layer; the router routes round fixed copper instead of
+        # fighting it. frozen_net[k] = the net a frozen band keeps each cell for (0 = none).
+        self.frozen_net = np.zeros((L, ny, nx), np.int32)
+        for net_name, polys in self.frozen.items():
+            nid = self.net_id.get(net_name, -1)
+            for L_, pts in polys:
+                if L_ not in lid:
+                    continue
+                win = self._window(min(q[0] for q in pts), min(q[1] for q in pts),
+                                   max(q[0] for q in pts), max(q[1] for q in pts), 0.0)
+                X, Y = grid(win)
+                i0, i1, j0, j1 = win
+                sub = self.frozen_net[lid[L_], i0:i1, j0:j1]
+                sub[_in_poly(X, Y, pts)] = nid
+        self.frozen_any = bool(self.frozen_net.any())
         # ⚠ A POURED LAND NEEDS ROOM TO BREATHE (optical R33.2 GND, 2026-11-08: a foreign
         # track hugging the land left the F.Cu GND pour too few thermal spokes, DRC
         # starved_thermal, and close_last would not run past it). Round every land whose net

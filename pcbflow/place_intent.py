@@ -1724,6 +1724,7 @@ def pour_around(rule, P, notes=None, amps=None):
     inner = rule["layer"].startswith("In")
     wall = np.zeros((ny, nx), bool)
     own = np.zeros((ny, nx), bool)
+    pads_ = np.zeros((ny, nx), bool)    # foreign pads + AROUND_CLEAR: never inside the band
     for ref, p in P.parts.items():
         if ref not in P.pl:
             continue
@@ -1733,16 +1734,30 @@ def pour_around(rule, P, notes=None, amps=None):
             on = q.get("tht") or (not inner and p.get("side", "F") == side)
             if not on:
                 continue
+            # ⚠ THE PAD'S RECTANGLE, NOT ITS CIRCUMSCRIBED CIRCLE (brain_board rPS_p1, 2026-11-20):
+            # a 0.25 x 3.40 QFN power pin's circle is 1.7 mm across, grown by the clearance it
+            # swallowed every neighbour's gap -- U205.11, U205.7, U221.7/.8 sat in 0.6-9 mm2 islands,
+            # no band reached them, and 5 of 6 F.Cu power pours fell back to a hull the fill shredded.
             cx, cy = P.world(ref, [q["xy"]])[0]
-            rp = math.hypot(*q["size"]) / 2.0
+            hx, hy = q["size"][0] / 2.0, q["size"][1] / 2.0
             mine = q["net"] == rule["net"]
-            r_ = rp if mine else rp + AROUND_CLEAR + AROUND_NECK / 2.0
+            # an own pin's clearance ring beats the walls: a fine-pitch pin (U205.11 at 0.5 mm
+            # pitch) is fenced by its neighbours' rings, and its escape is pin-wide whatever the
+            # band does -- the fill clears the neighbours, the corridor stays reachable
+            m_ = AROUND_CLEAR + AROUND_NECK / 2.0
+            r_ = math.hypot(hx, hy) + m_
             j0, j1 = max(int((cx - r_ - x0) / g), 0), min(int((cx + r_ - x0) / g) + 2, nx)
             i0, i1 = max(int((cy - r_ - y0) / g), 0), min(int((cy + r_ - y0) / g) + 2, ny)
             if j0 >= j1 or i0 >= i1:
                 continue
-            d = np.hypot(X[None, j0:j1] - cx, Y[i0:i1, None] - cy) <= r_
-            (own if mine else wall)[i0:i1, j0:j1] |= d
+            ang = math.radians(P.at(ref)[2] + float(q.get("rot") or 0.0))
+            ca, sa = math.cos(ang), math.sin(ang)
+            ux, uy = X[None, j0:j1] - cx, Y[i0:i1, None] - cy
+            lx, ly = np.abs(ux * ca + uy * sa), np.abs(-ux * sa + uy * ca)
+            dq = np.hypot(np.maximum(lx - hx, 0.0), np.maximum(ly - hy, 0.0))
+            (own if mine else wall)[i0:i1, j0:j1] |= dq <= m_ + 1e-9
+            if not mine:
+                pads_[i0:i1, j0:j1] |= dq <= AROUND_CLEAR + 1e-9
     free = ~wall | own
     # a cell costs 1, up to 3 near a wall: a wide corridor before a narrow one
     dw = distance_transform_edt(~wall) * g
@@ -1782,6 +1797,9 @@ def pour_around(rule, P, notes=None, amps=None):
     rr = int(round(w / 2.0 / g))
     yy, xx = np.mgrid[-rr:rr + 1, -rr:rr + 1]
     band = binary_dilation(line.reshape(ny, nx), structure=(yy * yy + xx * xx) <= rr * rr)
+    # a band never covers another net's pad or its clearance: a frozen band (a router wall)
+    # over a fine-pitch neighbour would wall in its escape
+    band &= ~pads_
     import contourpy
     z = np.zeros((ny + 2, nx + 2))
     z[1:-1, 1:-1] = band
