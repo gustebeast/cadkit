@@ -4477,7 +4477,7 @@ def _inside_many(outline, X, Y, margin):
 
 
 def _pour_pad_vias(board, specs, via_d=0.6, via_drill=0.3, clr=0.2, hole_gap=0.45, filled=False,
-                   zone_clr=None, outline=None, small_spill=False):
+                   zone_clr=None, outline=None, small_spill=False, escapes=(), bands=()):
     """A via ARRAY in each big land that feeds a current-carrying pour on another layer.
 
     ⚠ ONE VIA IS A CHOKE POINT (output_power, 2026-11-13). auto_pour moved the 5-10 A nets
@@ -4538,7 +4538,8 @@ def _pour_pad_vias(board, specs, via_d=0.6, via_drill=0.3, clr=0.2, hole_gap=0.4
         barrel = math.pi * via_drill * 25.0 / 35.0
         want = int(math.ceil(float(s["width_mm"]) / barrel - 1e-9)) + int(fld.get("spare", 0))
         lid = board.GetLayerID(s["layer"])
-        lobe = dict(need=float(s["width_mm"]), band=lid, frozen=bool(fld.get("frozen"))) if fld else None
+        lobe = dict(need=float(s["width_mm"]), band=lid, frozen=bool(fld.get("frozen")),
+                    escapes=escapes, bands=bands) if fld else None
         for key in s["pads"]:
             barrel = math.pi * via_drill * 25.0 / 35.0       # per land: a 0.4 field resets them
             want = int(math.ceil(float(s["width_mm"]) / barrel - 1e-9)) + int(fld.get("spare", 0))
@@ -4787,7 +4788,17 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
         # +0.6: a barrel exactly width/2 inside the edge measured 2.54 of 2.61 (tr_pre4), and at
         # +0.25 the gate's 0.025 mm raster still split the full-width core from R112.2's land (tr_pre5)
         e = max(r + pcbnew.FromMM(0.1), pcbnew.FromMM(lobe["need"] / 2.0 + 0.6))
-        hull = _hull_pts(bb, placed, e)
+        # escape stubs (notes band_escapes: laid as tracks only AFTER this pass, so read from the
+        # notes): this land's stub end belongs in the lobe; other nets' stubs are cut out of it
+        key_here = "%s.%s" % (pad.GetParentFootprint().GetReference(), pad.GetNumber())
+        stub_ends, foreign_stubs = [], []
+        for e_ in lobe.get("escapes") or ():
+            a_, b_ = _to_board(*e_["pts"][0]), _to_board(*e_["pts"][1])
+            if e_["key"] == key_here:
+                stub_ends.append((b_.x, b_.y))
+            elif e_["net"] != net:
+                foreign_stubs.append((a_, b_, e_["width"], e_["layer"]))
+        hull = _hull_pts(bb, list(placed) + stub_ends, e)
         kept_a = []
         for L_ in ([lid, bl] if bl != lid else [lid]):
             sp = pcbnew.SHAPE_POLY_SET()
@@ -4798,18 +4809,47 @@ def _spill_vias(board, pad, net, n, holes, foreign, via_d, via_drill, clr, hole_
             for q in near_:
                 if q.IsOnLayer(L_):
                     q.TransformShapeToPolygon(cut, L_, int(zc), pcbnew.FromMM(0.005), pcbnew.ERROR_OUTSIDE)
+            # ...and other nets' tracks (declared escape stubs) and frozen bands on the layer: +5V_BB's
+            # lobe at U205.11 ran over VIN_CM5's stub and band at U205.7, 2 mm away, at a higher
+            # priority, and VIN_CM5 read OPEN (esc_pre6)
+            for a_, b_, w_, ly_ in foreign_stubs:
+                if _LAYERS.get(ly_) != L_:
+                    continue
+                tt = pcbnew.PCB_TRACK(board)
+                tt.SetStart(a_)
+                tt.SetEnd(b_)
+                tt.SetWidth(pcbnew.FromMM(w_))
+                tt.SetLayer(L_)
+                tt.TransformShapeToPolygon(cut, L_, int(zc), pcbnew.FromMM(0.005), pcbnew.ERROR_OUTSIDE)
+            # frozen bands come from the notes: the zones are added after this pass
+            for zz in lobe.get("bands") or ():
+                if zz["net"] == net or _LAYERS.get(zz["layer"]) != L_ or not zz.get("poly"):
+                    continue
+                zo = pcbnew.SHAPE_POLY_SET()
+                zo.NewOutline()
+                for x_, y_ in zz["poly"]:
+                    v_ = _to_board(x_, y_)
+                    zo.Append(v_.x, v_.y)
+                try:
+                    zo.Inflate(int(zc), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, pcbnew.FromMM(0.005))
+                except (AttributeError, TypeError):
+                    zo.Inflate(int(zc), 16)
+                cut.Append(zo)
             if cut.OutlineCount():
                 try:
                     sp.BooleanSubtract(cut)
                 except TypeError:
                     sp.BooleanSubtract(cut, pcbnew.SHAPE_POLY_SET.PM_FAST)
-            best, ba = None, -1.0
+            # the piece that holds the land (or the stub that leaves it) first, then the most barrels
+            best = None
             for i in range(sp.OutlineCount()):
                 o = sp.Outline(i)
+                land = int(o.PointInside(pad.GetPosition()) or any(
+                    o.PointInside(pcbnew.VECTOR2I(int(x), int(y))) for x, y in stub_ends))
                 hit = sum(1 for x, y in placed if o.PointInside(pcbnew.VECTOR2I(int(x), int(y))))
-                a_ = abs(o.Area())
-                if (hit, a_) > (0, ba) if best is None else (hit, a_) > best[1]:
-                    best, ba = (o, (hit, a_)), a_
+                key_ = (land, hit, abs(o.Area()))
+                if best is None or key_ > best[1]:
+                    best = (o, key_)
             if best is None:
                 continue
             o = best[0]
@@ -6332,7 +6372,8 @@ def build(stem):
         for _l in _pour_pad_vias(board, notes["pour_vias"], filled=bool(
                 (((notes.get("quality") or {}).get("fab")) or {}).get("via_in_pad")),
                 zone_clr=notes.get("zone_clearance"), outline=_outline_pts(notes),
-                small_spill=bool(notes.get("pour_spill_small"))):
+                small_spill=bool(notes.get("pour_spill_small")), escapes=notes.get("band_escapes") or (),
+                bands=[z for z in notes.get("zones", ()) if isinstance(z, dict) and z.get("frozen")]):
             print("  pour vias: " + _l)
 
 
