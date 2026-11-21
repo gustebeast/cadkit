@@ -1981,6 +1981,28 @@ def pin_escapes(rule, P, notes=None):
             continue
         # +0.3: the fill reaches ~0.43 past a 0.5-pitch pin, so the band needs some stub to land on
         beyond = min(math.sqrt(max(zc * zc - max(gap, 0.0) ** 2, 0.0)) + 0.3, 2.0 * pitch)
+
+        # the stub's run beyond the pad must clear every other-net pad of the part (0.2): the
+        # target-facing end of U221.7 ran across U221.9, its exposed GND pad (esc_pre3)
+        def _clear(sx, sy):
+            for o in p["pads"]:
+                if not o["num"] or o["net"] == q["net"]:
+                    continue
+                ox, oy = P.world(ref, [o["xy"]])[0]
+                oa = math.radians(P.at(ref)[2] + float(o.get("rot") or 0.0))
+                oc, os_ = math.cos(oa), math.sin(oa)
+                for s_ in np.linspace(half_len, half_len + beyond, 8):
+                    qx, qy = cx + sx * s_ - ox, cy + sy * s_ - oy
+                    lx, ly = abs(qx * oc + qy * os_), abs(-qx * os_ + qy * oc)
+                    if math.hypot(max(lx - o["size"][0] / 2.0, 0.0),
+                                  max(ly - o["size"][1] / 2.0, 0.0)) < half_w + 0.2:
+                        return False
+            return True
+        if not _clear(ux, uy):
+            if _clear(-ux, -uy):
+                ux, uy = -ux, -uy
+            else:
+                continue
         x1, y1 = cx + ux * (half_len + beyond), cy + uy * (half_len + beyond)
         out.append(dict(key=key, net=rule["net"], layer=rule["layer"], width=round(2 * half_w, 3),
                         pts=[[round(cx, 3), round(cy, 3)], [round(x1, 3), round(y1, 3)]],
