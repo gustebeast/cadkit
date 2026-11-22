@@ -38,7 +38,7 @@ if grown2 or g2["TP2"]["crtyd"] != c:
 if g["R1"] is not r1:
     bad.append("a part with no access rule was changed")
 src = open(os.path.join(HERE, "place_flow.py"), encoding="utf-8").read()
-if '"height", "access") and r_.get("hard", True)' not in src or "pi.grow_access(parts, rules)" not in src:
+if "access" not in pi.GATE_KINDS or "pi.GATE_KINDS" not in src or "pi.grow_reach(parts, rules)" not in src:
     bad.append("place_flow does not grow access courtyards or gate hard access")
 for x in bad:
     print("  FAIL:", x)
