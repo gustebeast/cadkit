@@ -2816,6 +2816,23 @@ def link_close_gaps(board, outline, max_mm=5.0, width=0.25, clr=0.2,
     for _s in segs:
         _file_seg(_s)
 
+    # ⚠ AND OFF OTHER NETS' FROZEN BANDS (brain_board rPS_11a1, 2026-11-21): this repair laid
+    # GND tracks straight through +24V_LED's frozen F.Cu band -- DRC-legal, since a zone refills
+    # round a foreign track, so `clear` saw nothing -- and the refill cut the band in two. The
+    # router's band audit cannot see copper laid after it. The band's OUTLINE is the wall, kept
+    # off by half the track plus the zone's own clearance, as the plane reconnect's stub is
+    # (_path_clear). A layer-blind ask (the surface path) is refused by a band on ANY layer:
+    # conservative, as for the tracks.
+    frozen = []
+    for zn in board.Zones():
+        if zn.GetIsRuleArea() or zn.GetZoneName() != "frozen":
+            continue
+        zc = zn.GetLocalClearance()
+        zc = zc.value() if hasattr(zc, "value") else zc
+        bb = zn.GetBoundingBox()
+        frozen.append((zn, zn.Outline(), zn.GetNetname(), int(zc or pcbnew.FromMM(0.5)),
+                       bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom()))
+
     def clear(x, y, net, layer=None, margin=margin):
         # ⚠ `margin` IS AN ARGUMENT SO A VIA CAN ASK FOR ITS OWN (2026-11-09). The hop
         # below tests a 0.6 mm via, which needs via/2 + clr = 0.5 mm, and its callback
@@ -2865,6 +2882,16 @@ def link_close_gaps(board, outline, max_mm=5.0, width=0.25, clr=0.2,
             t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((x - ax) * vx + (y - ay) * vy) / L2))
             if math.hypot(x - (ax + t * vx), y - (ay + t * vy)) - hw < margin:
                 return False
+        if frozen:
+            p = pcbnew.VECTOR2I(int(x), int(y))
+            for zn, ol, znet, zc, l_, t_, r_, b_ in frozen:
+                if znet == net or (layer is not None and not zn.IsOnLayer(layer)):
+                    continue
+                reach = margin - pcbnew.FromMM(clr) + zc
+                if x < l_ - reach or x > r_ + reach or y < t_ - reach or y > b_ + reach:
+                    continue
+                if ol.Contains(p) or ol.Collide(p, int(reach)):
+                    return False
         return True
 
     # ⚠ WIDENED FROM ONE PART TO ANY TWO PADS WITHIN REACH, because the optical board's
