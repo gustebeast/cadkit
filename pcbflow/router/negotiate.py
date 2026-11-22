@@ -1142,7 +1142,8 @@ class Router(CoupledMixin):
             if getattr(m, "frozen_d", None) is not None:
                 # grown by the foreign copper's reach (model.frozen_d): a track's half width,
                 # a via's radius, plus the band's own zone clearance
-                fd_, fn_ = m.frozen_d[sl], m.frozen_nn[sl]
+                # the nearest FOREIGN band: the net's own band must not hide a neighbour's
+                fd_, fn_ = m.frozen_foreign(sl, nid)
                 zc_ = m.frozen_zclr[fn_]
                 foreign = (fn_ != 0) & (fn_ != nid)
                 fz_ban = fz_ban | (foreign & (fd_ < net.width / 2.0 + zc_))
@@ -3330,8 +3331,7 @@ class Router(CoupledMixin):
             k, rc = p // (H * W), p % (H * W)
             i, j = rc // W, rc % W
             land = (m.n1[k, i, j] == nid) & (m.d1[k, i, j] <= 1e-6)
-            fn = m.frozen_nn[k, i, j]
-            fd = m.frozen_d[k, i, j]
+            fd, fn = m.frozen_foreign((k, i, j), nid)
             nk = net.necks[q] if q < len(net.necks) and np.asarray(net.necks[q]).size == p.size \
                 else np.zeros(p.size, bool)
             half = np.where(nk, self.NECK_W, net.width) / 2.0
@@ -3339,7 +3339,7 @@ class Router(CoupledMixin):
             via = np.nonzero(k[1:] != k[:-1])[0]
             if via.size:
                 vi, vj = i[via], j[via]
-                fnv, fdv = m.frozen_nn[:, vi, vj], m.frozen_d[:, vi, vj]
+                fdv, fnv = m.frozen_foreign((slice(None), vi, vj), nid)
                 vb = ((fnv != 0) & (fnv != nid) & (fdv < nvd / 2.0 + m.frozen_zclr[fnv] - 1e-6)).any(axis=0)
                 if vb.any():
                     bad[via[vb]] = True
