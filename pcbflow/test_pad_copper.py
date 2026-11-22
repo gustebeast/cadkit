@@ -6,7 +6,7 @@ brain_board sqp: D213 / TP2, released by a pair corridor, landed on +5V_CM5's de
 and only layout said so. Cases: 1 a pad across a foreign track is short by its overlap; 2 the
 same net is not an obstacle; 3 a part the copper lands `on` is skipped; 4 a B.Cu track misses an F
 SMD pad but meets a through-hole one; a via meets both; 5 place_init._drop seats a part dropped on
-the track off it, clear by the net clearance; 6 PCBFLOW_PAD_COPPER is read and place_flow stops.
+the track off it, clear by the net clearance; 6 place_flow stops, with no switch to turn it off.
 Exit 0 = PASS.
 """
 import os
@@ -65,7 +65,7 @@ try:
     compile(src, "place_flow.py", "exec")
 except SyntaxError as e:
     bad.append("6: place_flow.py does not compile: %s" % e)
-if "PAD ON DECLARED COPPER" not in src or "PCBFLOW_PAD_COPPER" not in src:
+if "PAD ON DECLARED COPPER" not in src or "PCBFLOW_PAD_COPPER" in src:
     bad.append("6: place_flow does not stop on a pad on declared copper")
 for x in bad:
     print("  FAIL:", x)

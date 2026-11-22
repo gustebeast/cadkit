@@ -125,9 +125,6 @@ def mask(part, rot, g=GRID):
     return m, -i0, -j0
 
 
-PAD_COPPER = os.environ.get("PCBFLOW_PAD_COPPER", "1") != "0"
-
-
 def cu_grids(G, items, clr=None):
     """G.cu: {(layer, net, own): bool grid} -- each declared net's copper per layer ("F" / "B" /
     "I" inner / "A" a via, every layer), grown by the net clearance and half a cell. Set on G."""
@@ -182,7 +179,7 @@ def pad_mask(part, rot, m_shape, ai, aj, keep, g=GRID):
 
 def _cu_free(G, part, ref, a, m, ai, aj, i0, i1, j0, j1):
     """bool (window): where the part's other-net pads keep off declared copper (all True if none)."""
-    if not PAD_COPPER or not getattr(G, "cu", None):
+    if not getattr(G, "cu", None):
         return None
     if not G.cu_any[i0:i1, j0:j1].any():
         return None
@@ -1009,8 +1006,7 @@ def _place(parts, notes, rules, keep=(), hint_out=None):
     G = Grid(poly, [dict(c) for c in notes.get("cutouts", ())] +
              [{"xy": r["xy"], "d": r["d"], "keepout": r.get("keepout", 0.0)} for r in rules if r["kind"] == "hole"],
              [r["poly"] for r in rules if r["kind"] == "keepout" and not r.get("except")])
-    if PAD_COPPER:                     # kind "copper" and the notes' tracks / vias: other nets' pads keep off
-        cu_grids(G, pi.declared_items(rules, notes))
+    cu_grids(G, pi.declared_items(rules, notes))   # kind "copper" + the notes' tracks / vias: other nets' pads keep off
     inreg = {}
     for r in rules:
         if r["kind"] == "in_region":
