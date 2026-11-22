@@ -698,9 +698,7 @@ def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, k
                       for v_, s_, d_ in sorted(pc_)]
             say("PAD ON DECLARED COPPER -- the flow stops before layout: " + " | ".join(lines_[:8]))
             _report(fd, base, rules, init_log, [], [], None, None, None, why, T,
-                    refused="intent check: PAD ON DECLARED COPPER
-" + "
-".join(lines_[:20]), floor=floor, room=room)
+                    refused="intent check: PAD ON DECLARED COPPER\n" + "\n".join(lines_[:20]), floor=floor, room=room)
             return 2
     for w_ in _chain_warns(rules, parts, pl):
         say("WARN " + w_)

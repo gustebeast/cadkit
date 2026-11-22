@@ -61,6 +61,10 @@ else:
     elif abs(pl["R1"][0]) > 3.0:
         bad.append("5: _drop seated R1 at %s, further than it needs" % pl["R1"])
 src = open(os.path.join(HERE, "place_flow.py"), encoding="utf-8").read()
+try:
+    compile(src, "place_flow.py", "exec")
+except SyntaxError as e:
+    bad.append("6: place_flow.py does not compile: %s" % e)
 if "PAD ON DECLARED COPPER" not in src or "PCBFLOW_PAD_COPPER" not in src:
     bad.append("6: place_flow does not stop on a pad on declared copper")
 for x in bad:
