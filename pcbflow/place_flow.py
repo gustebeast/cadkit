@@ -801,14 +801,24 @@ def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, k
                                               if "[" in i.get("description", "")})
         except (OSError, ValueError):
             fin = {"error": out[-600:], "rc": rc}
+        # ⚠ A QUALITY PASS THAT DID NOT RUN IS A FAIL (rPS_10a5, 2026-11-21): quality.py refused
+        # (A26-A31 in the code, not in PCB_QUALITY.md), the report's "quality:" line carried the
+        # refusal text in the middle of the summary, and five seeds were scored with no A-rule
+        # numbers before anyone noticed. No quality.json written by THIS run (a refusal writes
+        # none; a stale one from an earlier pass is older) is now `skipped` and leads the report.
+        # Not the rc: quality.py exits 1 whenever any rule FAILs, which is a pass that ran.
+        qj = stem + ".quality.json"
+        t_q = time.time()
         rc, out, T["quality"] = _run([KICAD_PY, os.path.join(HERE, "quality.py"), "--brief", stem], log)
         try:
-            q = json.load(open(stem + ".quality.json", encoding="utf-8"))
+            if os.path.getmtime(qj) < t_q - 1:
+                raise ValueError("quality.py rc %d, no quality.json from this run" % rc)
+            q = json.load(open(qj, encoding="utf-8"))
             qual = {"fail": q.get("fail"), "open": q.get("open"), "waived": q.get("waived"),
                     "failed": [r.get("id") or r.get("rule") for r in q.get("results", [])
                                if str(r.get("status", "")).upper() == "FAIL"][:20]}
-        except (OSError, ValueError):
-            qual = {"error": out[-600:]}
+        except (OSError, ValueError) as exc:
+            qual = {"skipped": True, "error": "%s: %s" % (exc, out.strip()[-600:])}
     _report(fd, base, rules, init_log, cells_log, gates, score, fin, qual, why, T, room=room, width=wlines, pours=plines,
             floor=floor, fill=pi.region_fill(rules, parts, pl), routability=rout)
     return 0
@@ -963,6 +973,8 @@ def _report(fd, base, rules, init_log, cells_log, gates, score, fin, qual, why, 
            "routability": routability}
     json.dump(rep, open(os.path.join(fd, "report.json"), "w"), indent=1)
     L = ["# place_flow: %s" % base, ""]
+    if qual and qual.get("skipped"):
+        L += ["**FAIL: THE QUALITY PASS DID NOT RUN -- no A-rule result on this board.**", ""]
     if refused:
         L += ["**%s**" % ("place_init found NO ROOM -- the flow stopped before layout." if refused.startswith("place_init: NO ROOM")
                           else "the intent check found BROKEN hard rules -- the flow stopped before layout."
@@ -994,7 +1006,7 @@ def _report(fd, base, rules, init_log, cells_log, gates, score, fin, qual, why, 
             + (", %d warning(s) (%s)" % (fin["warnings"], ", ".join("%s %d" % kv for kv in sorted(fin.get("warn_by_type", {}).items())))
                if fin.get("warnings") else ""))]
     if qual:
-        L += ["quality: %s" % (qual.get("error") or "%s FAIL, %s OPEN%s" % (
+        L += ["quality: %s" % (("FAIL, DID NOT RUN -- " + qual["error"]) if qual.get("skipped") else qual.get("error") or "%s FAIL, %s OPEN%s" % (
             qual["fail"], qual["open"], (" (" + " ".join(map(str, qual["failed"])) + ")") if qual.get("failed") else ""))]
     if gates:
         L += ["", "layout notes:"] + ["  " + g for g in gates]
