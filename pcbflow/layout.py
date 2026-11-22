@@ -2833,7 +2833,7 @@ def link_close_gaps(board, outline, max_mm=5.0, width=0.25, clr=0.2,
         frozen.append((zn, zn.Outline(), zn.GetNetname(), int(zc or pcbnew.FromMM(0.5)),
                        bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom()))
 
-    def clear(x, y, net, layer=None, margin=margin):
+    def clear(x, y, net, layer=None, margin=margin, band_layer=None):
         # ⚠ `margin` IS AN ARGUMENT SO A VIA CAN ASK FOR ITS OWN (2026-11-09). The hop
         # below tests a 0.6 mm via, which needs via/2 + clr = 0.5 mm, and its callback
         # used to drop that and ask with the track's 0.325 -- a via site 0.17 mm too
@@ -2884,8 +2884,9 @@ def link_close_gaps(board, outline, max_mm=5.0, width=0.25, clr=0.2,
                 return False
         if frozen:
             p = pcbnew.VECTOR2I(int(x), int(y))
+            bl = layer if layer is not None else band_layer
             for zn, ol, znet, zc, l_, t_, r_, b_ in frozen:
-                if znet == net or (layer is not None and not zn.IsOnLayer(layer)):
+                if znet == net or (bl is not None and not zn.IsOnLayer(bl)):
                     continue
                 reach = margin - pcbnew.FromMM(clr) + zc
                 if x < l_ - reach or x > r_ + reach or y < t_ - reach or y > b_ + reach:
@@ -2971,13 +2972,27 @@ def link_close_gaps(board, outline, max_mm=5.0, width=0.25, clr=0.2,
                     # which is a different net. A straight segment is the common case and
                     # not the interesting one; the interesting one turns a corner.
                     way = None
+                    # ⚠ THE BAND WALL ON THE PATH'S OWN LAYER (rPS_11a1, 2026-11-21): asked layer-blind,
+                    # a B.Cu band refused VSTBY's F.Cu join to U5 (D14.1 > U5.2 then OPEN on the gate).
+                    # The surface path is laid on the terminals' shared layer (the rule below); a pair
+                    # with none is not a surface join, and the wall then stays on every layer.
+                    def _thru0(q):
+                        return (isinstance(q, pcbnew.PAD) and q.IsOnLayer(pcbnew.F_Cu)
+                                and q.IsOnLayer(pcbnew.B_Cu))
+
+                    def _lay0(q):
+                        if isinstance(q, pcbnew.PAD) and not _thru0(q):
+                            return pcbnew.B_Cu if q.IsOnLayer(pcbnew.B_Cu) else pcbnew.F_Cu
+                        return q.GetLayer()
+                    blay = (_lay0(b) if _thru0(a) and not _thru0(b) else
+                            _lay0(a) if _thru0(b) or _lay0(a) == _lay0(b) else None)
                     for sh in _centrelines(p0, p1, detour_mm=2.0, step_mm=0.25):
                         ok = True
                         for q0, q1 in zip(sh, sh[1:]):
                             L = math.hypot(q1[0] - q0[0], q1[1] - q0[1])
                             n = max(4, int(pcbnew.ToMM(L) / 0.15) + 1)
                             if not all(clear(q0[0] + (q1[0] - q0[0]) * k / n,
-                                             q0[1] + (q1[1] - q0[1]) * k / n, net)
+                                             q0[1] + (q1[1] - q0[1]) * k / n, net, band_layer=blay)
                                        for k in range(n + 1)):
                                 ok = False
                                 break
