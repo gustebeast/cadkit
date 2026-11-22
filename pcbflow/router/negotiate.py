@@ -663,10 +663,10 @@ class Router(CoupledMixin):
     RIP_MATE_LAND = os.environ.get("ROUTER_RIP_MATE_LAND", "1") == "1"       # see _rip
     PAIR_LOCKSTEP = os.environ.get("ROUTER_PAIR_LOCKSTEP", "0") == "1"       # see _route_in
     LOCKSTEP_MM = float(os.environ.get("ROUTER_LOCKSTEP_MM", "1.0"))
-    # ROUTER_LOCKSTEP_FINISH=1: the lockstep rule only while the pairs are finished
-    # (_finish_pairs / _fallback_pairs), after negotiation has closed the board -- the parity
-    # lockstep buys without its cost to closure (mV54 25 unconnected vs mV55 3). Flag, off.
-    LOCKSTEP_FINISH = os.environ.get("ROUTER_LOCKSTEP_FINISH", "0") == "1"
+    # ⚠ LOCKSTEP ONLY IN THE PAIR FINISH WAS TRIED AND REJECTED (brain_board rPS_11L1/11L2 vs
+    # rPS_11k1, esc11 seed 1, 2026-11-22): the rule applied only in _finish_pairs /
+    # _fallback_pairs left joins_open 156 / 149 against 152, and pair parity worse -- 63 hard
+    # pair FAILs against 39, GADGET 10 vias against 2, MCU 4 against 8. The flag is deleted.
     # ⚠ OFF BY DEFAULT AGAIN (lead's rule, 2026-11-18): on the same placement (mV34) the full
     # flow finished 25 unconnected with LOCKSTEP 1 / BAND 0.3 (mV54) and 3 with 0 / 0.6
     # (mV55, as mV41): parity improved (4 of 10 pairs mismatched, from 5) but closure is
@@ -961,7 +961,7 @@ class Router(CoupledMixin):
         # on layer k only within LOCKSTEP_MM of its leader's copper on k (so it changes layer
         # where the leader does: mated vias), any layer within MATE_LAND_MM of its own lands
         # (the fan-out); the leader keeps the freedom the relax gave it.
-        if ((self.PAIR_LOCKSTEP or getattr(self, "_lock_finish", False))
+        if (self.PAIR_LOCKSTEP
                 and net.relaxed and net.same_layer and net.partner is not None
                 and net.partner.paths and not net.partner.failed):
             lead = np.zeros((L, h, w), bool)
@@ -1437,10 +1437,7 @@ class Router(CoupledMixin):
                 # left it -- USBA_DM_J / USBB_DM_J / SVC_DM open on every seed with the router
                 # reporting them routed. Only the hop's own copper is done; a piece it touches
                 # merges, and the part's other pads are joined (or reported open) like any
-                # other piece. ROUTER_NODE_ALL_DONE=1 restores the old marking.
-                if self.NODE_ALL_DONE:
-                    done[a_l] = True
-                    done[b_l] = True
+                # other piece.
             if not legs_ok:
                 # no ordered hop fits in this window: the plain tree, rather than nothing
                 # (a wider window retries the hops first; the last one falls through here)
@@ -3191,9 +3188,7 @@ class Router(CoupledMixin):
     # 10 router tracks on every esc11 seed, each an open net after the finish. A wide net's
     # full-width cells read the stamps within (w - wref)/2 of the centreline (a necked cell is
     # at NECK_W = wref: the centreline); that disk plus the neighbour's stamp is exactly
-    # (wa + wb)/2 + clearance. ROUTER_WIDE_SHARE=0 restores the centreline test.
-    WIDE_SHARE = os.environ.get("ROUTER_WIDE_SHARE", "1") == "1"
-    NODE_ALL_DONE = os.environ.get("ROUTER_NODE_ALL_DONE", "0") == "1"
+    # (wa + wb)/2 + clearance.
 
     def _disk(self, rr):
         cache = self.__dict__.setdefault("_disk_cache", {})
@@ -3209,7 +3204,7 @@ class Router(CoupledMixin):
         the rules allow: another stamp on the centreline, or for a net wider than wref,
         within (w - wref)/2 of it."""
         hit = self.occ_t[path] >= 2
-        if (not self.WIDE_SHARE or net is None or not path.size
+        if (net is None or not path.size
                 or net.width <= self.wref + 1e-6):
             return path[hit]
         m = self.m
@@ -3289,12 +3284,8 @@ class Router(CoupledMixin):
             with open(os.environ["OWNROUTE_SNAPSHOT"], "wb") as fh:
                 pickle.dump({"pf": pf, "nets": {n.name: (n.paths, n.necks, n.failed, n.relaxed)
                                                 for n in self.nets}}, fh)
-        self._lock_finish = self.LOCKSTEP_FINISH
-        try:
-            self._finish_pairs()
-            self._fallback_pairs()
-        finally:
-            self._lock_finish = False
+        self._finish_pairs()
+        self._fallback_pairs()
         self.frozen_audit("after the pair finish")
         if os.environ.get("OWNROUTE_SNAPSHOT_ISLANDS"):  # island-pass development (replay_islands.py)
             import pickle

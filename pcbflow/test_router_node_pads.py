@@ -1,21 +1,19 @@
 """Every pad of a chain part is joined, not just the one a pair hop lands on (brain_board esc11, 2026-11-22).
 
     py -3.12 test_router_node_pads.py <dir holding a placed brain board as b.kicad_pcb /
-        b.kicad_pro / b.board.json (rPS_11a3's .unrouted board)> [old]
+        b.kicad_pro / b.board.json (rPS_11a3's .unrouted board)>
 
 USB-C J1 carries D- on A7 and B7 (and D+ on A6 / B6). The pair's chain hop lands on one of
 them; every pad of both parts was then marked done and the other was never joined -- USBA_DM_J,
 USBB_DM_J and SVC_DM open in DRC on every esc11 seed while the router reported them routed.
 Routes the USBA_DP_J / USBA_DM_J pair alone and requires, for each rail, either copper on every
-one of its pads' pieces or the net reported open (failed / n_open). With "old" the old marking
-(ROUTER_NODE_ALL_DONE=1) is used and the test is expected to FAIL. Exit 0 = PASS.
+one of its pads' pieces or the net reported open (failed / n_open). The old marking's switch is
+deleted (it failed this test). Exit 0 = PASS.
 """
 import os
 import sys
 import numpy as np
 
-if len(sys.argv) > 2 and sys.argv[2] == "old":
-    os.environ["ROUTER_NODE_ALL_DONE"] = "1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from router.model import Model  # noqa: E402

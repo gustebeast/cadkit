@@ -7,8 +7,8 @@ The router stamped every net for a REFERENCE-width neighbour and read "shares" o
 centreline only, so VIN_BUS (3.79) and VIN_BRAIN (4.0) could lie 2.26 mm apart where the rules
 want 4.05 -- and route.py's import took the copper up as a short (7-10 tracks every esc11 seed).
 Synthetic straight B.Cu runs for the two nets, nothing else marked:
-  3.0 mm apart -> both nets share space (_conflicts non-empty); with ROUTER_WIDE_SHARE off the
-                  old centreline test calls them clean (the bug);
+  3.0 mm apart -> both nets share space (_conflicts non-empty); the old centreline test
+                  called them clean (the bug; its switch is deleted);
   4.3 mm apart -> neither shares (no false alarm).
 Exit 0 = PASS.
 """
@@ -32,8 +32,7 @@ j0, j1 = W // 4, W // 4 + 400
 bad = []
 
 
-def run(sep_mm, wide):
-    r.WIDE_SHARE = wide
+def run(sep_mm):
     for n in (A, B):
         r._unmark(n)
     di = int(round(sep_mm / m.pitch))
@@ -47,15 +46,11 @@ def run(sep_mm, wide):
 
 need = (A.width + B.width) / 2.0 + m.clear + m.margin
 print("VIN_BUS %.2f, VIN_BRAIN %.2f: centrelines need %.3f mm" % (A.width, B.width, need))
-got = run(3.0, True)
+got = run(3.0)
 print("3.0 mm, wide test:", got)
 if not all(got):
     bad.append("3.0 mm apart is not seen as sharing by both nets")
-got = run(3.0, False)
-print("3.0 mm, centreline test (old):", got)
-if any(got):
-    bad.append("the old centreline test now sees 3.0 mm -- the test no longer shows the bug")
-got = run(4.3, True)
+got = run(4.3)
 print("4.3 mm, wide test:", got)
 if any(got):
     bad.append("4.3 mm apart (legal) is called sharing")
