@@ -2702,7 +2702,7 @@ class Router(CoupledMixin):
         """ " (first at x,y on layer, beside nets)" for a net's first shared cell."""
         H, W = self.H, self.W
         for pth in x.paths:
-            c = pth[self.occ_t[pth] >= 2]
+            c = self._shared(x, pth)
             if c.size:
                 r_ = c[0] % (H * W)
                 cxx, cyy = float(self.m.cx[r_ % W]), float(self.m.cy[r_ // W])
@@ -3173,12 +3173,67 @@ class Router(CoupledMixin):
             S.unstamp(self.occ_v, net.rec_v, net.n_v)
         net.n_t = net.n_v = 0
 
+    # ⚠ A WIDE NET SHARES SPACE AT ITS EDGE, NOT ONLY ON ITS CENTRELINE (brain_board esc11,
+    # 2026-11-22). Every net stamps the cells within its own w/2 + wref/2 + clearance -- room
+    # for a REFERENCE-width neighbour -- and "shares" was read on the centreline alone, so two
+    # nets wider than wref could stand (wa + wb)/2 - (max(wa, wb) + wref)/2 too close and the
+    # negotiation call them clean. route.py's import then took them up as shorts: VIN_BRAIN 4.0
+    # against VIN_BUS 3.79 and +24V 0.9, PA_VCC 1.27 against PA_VOUT 1.03 and VSTBY 0.76 -- 7 to
+    # 10 router tracks on every esc11 seed, each an open net after the finish. A wide net's
+    # full-width cells read the stamps within (w - wref)/2 of the centreline (a necked cell is
+    # at NECK_W = wref: the centreline); that disk plus the neighbour's stamp is exactly
+    # (wa + wb)/2 + clearance. ROUTER_WIDE_SHARE=0 restores the centreline test.
+    WIDE_SHARE = os.environ.get("ROUTER_WIDE_SHARE", "1") == "1"
+
+    def _disk(self, rr):
+        cache = self.__dict__.setdefault("_disk_cache", {})
+        if rr not in cache:
+            d = np.arange(-rr, rr + 1)
+            di, dj = np.meshgrid(d, d, indexing="ij")
+            keep = di * di + dj * dj <= rr * rr
+            cache[rr] = (di[keep].astype(np.int64), dj[keep].astype(np.int64))
+        return cache[rr]
+
+    def _shared(self, net, path, q=None):
+        """The cells of `path` (one of `net`'s) whose copper comes nearer another net's than
+        the rules allow: another stamp on the centreline, or for a net wider than wref,
+        within (w - wref)/2 of it."""
+        hit = self.occ_t[path] >= 2
+        if (not self.WIDE_SHARE or net is None or not path.size
+                or net.width <= self.wref + 1e-6):
+            return path[hit]
+        m = self.m
+        rr = int(math.ceil((net.width - self.wref) / 2.0 / m.pitch - 1e-9))
+        if rr <= 0:
+            return path[hit]
+        nk = None
+        if q is None:
+            for q_, p_ in enumerate(net.paths):
+                if p_ is path:
+                    q = q_
+                    break
+        if q is not None and q < len(getattr(net, "necks", ())) and len(net.necks[q]) == path.size:
+            nk = np.asarray(net.necks[q], bool)
+        H, W = self.H, self.W
+        k = path // (H * W)
+        r = path % (H * W)
+        i, j = r // W, r % W
+        sel = np.nonzero(~hit & (~nk if nk is not None else True))[0]
+        di, dj = self._disk(rr)
+        step = max(1, 4_000_000 // max(1, di.size))
+        for s0 in range(0, sel.size, step):
+            b = sel[s0:s0 + step]
+            ii = np.clip(i[b, None] + di[None, :], 0, H - 1)
+            jj = np.clip(j[b, None] + dj[None, :], 0, W - 1)
+            hit[b] |= (self.occ_t[k[b, None] * (H * W) + ii * W + jj] >= 2).any(axis=1)
+        return path[hit]
+
     def _conflicts(self, net):
         """Path cells another net's keep-out covers (own stamp counts 1 there)."""
         H, W = self.H, self.W
         bad = []
-        for path in net.paths:
-            c = path[self.occ_t[path] >= 2]
+        for q_, path in enumerate(net.paths):
+            c = self._shared(net, path, q_)
             if c.size:
                 bad.append(c)
             k = path // (H * W)
@@ -3551,7 +3606,7 @@ class Router(CoupledMixin):
         for q, path in enumerate(net.paths):
             if q < nfix or not path.size:
                 continue
-            c = path[self.occ_t[path] >= 2]
+            c = self._shared(net, path, q)
             k = path // (H * W)
             via = np.nonzero(k[1:] != k[:-1])[0]
             rv = (path[via] % (H * W)) if via.size else np.empty(0, np.int64)
@@ -3605,7 +3660,7 @@ class Router(CoupledMixin):
         if b is not None:
             return self._poured_open(n, b)
         if (self.LEFT_ISLANDS and n.plane and not n.fixed and len(n.paths) == len(n.pieces) - 1
-                and not any(p.size and (self.occ_t[p] >= 2).any() for p in n.paths)):
+                and not any(p.size and self._shared(n, p).size for p in n.paths)):
             got = self._islands(n)
             if got is not None and got[0]:
                 return len(got[0])
@@ -3672,7 +3727,7 @@ class Router(CoupledMixin):
             # connections open for 2 islands. Nothing of it shares, so nothing comes out;
             # the island pass re-joins the pieces.
             if (net.plane and not net.failed and not net.fixed and net.paths
-                    and not any(p.size and ((self.occ_t[p] >= 2).any() or self._via_shares(p))
+                    and not any(p.size and (self._shared(net, p).size or self._via_shares(p))
                                 for p in net.paths)):
                 self.log("  %s: only pour pieces cut off, no join shares space -- kept for the "
                          "island pass" % net.name)
@@ -3683,7 +3738,7 @@ class Router(CoupledMixin):
             # had moved the others away. Ripped anyway: 87 + 15 pads open for no conflict.
             # Re-read now; a net none of whose copper shares space keeps it.
             if (self.RIP_RECHECK and not net.failed and not net.plane and net.paths
-                    and not any(p.size and ((self.occ_t[p] >= 2).any() or self._via_shares(p))
+                    and not any(p.size and (self._shared(net, p).size or self._via_shares(p))
                                 for p in net.paths)):
                 self.log("  %s: listed as sharing, but none of its copper shares space now -- kept"
                          % net.name)
@@ -3698,7 +3753,7 @@ class Router(CoupledMixin):
             if (self.RIP_MATE_LAND and self.MATE_LAND_MM > 0 and not net.failed and not net.plane
                     and net.paths and (net.mate is not None or net.partner is not None)
                     and not any(p.size and self._via_shares(p) for p in net.paths)
-                    and not any(p.size and self._drop_mate_land(net, p[self.occ_t[p] >= 2]).size
+                    and not any(p.size and self._drop_mate_land(net, self._shared(net, p)).size
                                 for p in net.paths)):
                 self.log("  %s: shares only with its mate at its own lands -- kept for the pair finish"
                          % net.name)
@@ -3773,7 +3828,7 @@ class Router(CoupledMixin):
                 shared = False
                 bad_q = set()
                 for q, path in enumerate(net.paths):
-                    c = path[self.occ_t[path] >= 2]
+                    c = self._shared(net, path, q)
                     if c.size and self.MATE_LAND_MM > 0:
                         c = self._drop_mate_land(net, c)
                     if c.size:
