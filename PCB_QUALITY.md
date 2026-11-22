@@ -985,6 +985,10 @@ carries the edge current; its area sets the ringing and the radiated noise (TI S
 drive's copper (or the pad gap, whichever is longer) is at most `max_mm` (default 10), and
 every point of it, sampled each 0.25 mm, plus every via, lies inside the `return` net's fill
 (default GND) on `plane_layer` (default In1.Cu). An unrouted drive FAILs.
+A drive that changes layer cuts its own antipads in the plane: points within the via radius
+plus `antipad_mm` (0.6) of the drive's own vias are not judged, and each such via instead needs
+a `return`-net via within `return_via_mm` (1.5), the return current's way back to the plane
+(`test_quality_a29_vias.py`).
 
 **Why.** A gate drive is an exempt power net (A26): it carries amps for nanoseconds, so its
 width does not matter but its loop does. Short and over solid ground is the condition the

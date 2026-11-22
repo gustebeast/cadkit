@@ -3290,14 +3290,28 @@ def gate_drives(ctx):
             out.append((net, False, "%s: %s or %s is not a pad" % (net, g["driver"], g["gate"])))
             continue
         span = max(sum(MM(t.GetLength()) for t in tr), _pad_gap_mm(a, b))
-        pts = _samples(tr, pcbnew.FromMM(0.25)) + [(v.GetPosition().x, v.GetPosition().y) for v in vi]
         rn, pl = g.get("return", "GND"), g.get("plane_layer", "In1.Cu")
+        # ⚠ A DRIVE'S OWN VIA CUTS ITS OWN HOLE IN THE PLANE (esc12_pre1, 2026-11-21): BST_HO's two vias
+        # read 17 of 52 points "off GND" -- every one inside the antipad In1 must leave round the barrel,
+        # so no drive with a via could pass. Points within the antipad (via radius + `antipad_mm`, 0.6)
+        # of the drive's own vias are not judged; instead each such via needs a `return` via within
+        # `return_via_mm` (1.5), the return current's way to the plane (lead 2026-11-22).
+        ap = pcbnew.FromMM(float(g.get("antipad_mm", 0.6)))
+        vpos = [(v.GetPosition(), v.GetWidth(pcbnew.F_Cu) // 2) for v in vi]
+        pts = [(x, y) for x, y in _samples(tr, pcbnew.FromMM(0.25))
+               if not any(math.hypot(x - c.x, y - c.y) <= r + ap for c, r in vpos)]
         bad = _off_plane(ctx, pts, rn, pl)
+        rlim = float(g.get("return_via_mm", 1.5))
+        rvias = [t.GetPosition() for t in ctx.board.GetTracks() if t.GetClass() == "PCB_VIA" and t.GetNetname() == rn]
+        far = [MM(min((math.hypot(c.x - q.x, c.y - q.y) for q in rvias), default=1e9)) for c, _r in vpos]
+        far = [d for d in far if d > rlim]
         joined = bool(tr) or a.GetEffectiveShape(pcbnew.F_Cu).Collide(b.GetEffectiveShape(pcbnew.F_Cu), 0)
-        ok = joined and span <= lim and bad == 0
-        out.append((net, ok, "%s %s > %s: %.1f mm, %d via(s), %d of %d point(s) off %s on %s%s" % (
-            net, g["driver"], g["gate"], span, len(vi), bad, len(pts), rn, pl,
-            "" if ok else " -- keep the drive short and over unbroken ground")))
+        ok = joined and span <= lim and bad == 0 and not far
+        out.append((net, ok, "%s %s > %s: %.1f mm, %d via(s)%s, %d of %d point(s) off %s on %s%s" % (
+            net, g["driver"], g["gate"], span, len(vi),
+            (" -- %d without a %s via within %.1f mm" % (len(far), rn, rlim)) if far else
+            (" each with a %s via within %.1f mm" % (rn, rlim) if vi else ""),
+            bad, len(pts), rn, pl, "" if ok else " -- keep the drive short and over unbroken ground")))
     return out
 
 
