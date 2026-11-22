@@ -5924,14 +5924,21 @@ def _declared_copper_clear(board, items, clr=0.127):
     same way a pad with no stitch-via room stops the board: the fix is moving the part or
     the declared copper, never routing round it.
     """
+    # ⚠ DECLARED AGAINST DECLARED (brain_board esc11/esc12, 2026-11-22). This compared the new
+    # copper only with pads and with tracks laid BEFORE it, so two declared items of different
+    # nets never met: U205's BOOT5 escapes sat 0.10 mm off SW5's 1.3 mm end cap, and the port B
+    # Kelvin pair's In2 leg 0.05 mm off its partner's via, all from one intent batch. Nothing
+    # said so; the router re-laid them as given and route.py's import took all five up as
+    # "router tracks that shorted or crowded another net" (rPS_11a1, rPS_11k1), each one a net
+    # left open. Every declared item now meets every other net's copper, declared or not.
     pads = [p for fp in board.GetFootprints() for p in fp.Pads()]
-    others = [t for t in board.GetTracks() if t not in items]
+    tracks = list(board.GetTracks())
     lim = pcbnew.FromMM(clr) - 1000         # 1 um of rounding
     bad = []
     for it in items:
         net = it.GetNetCode()
-        for o in pads + others:
-            if o.GetNetCode() == net:
+        for o in pads + tracks:
+            if o.GetNetCode() == net:       # also skips `it` itself
                 continue
             for lay in _LAYERS.values():
                 if not (it.IsOnLayer(lay) and o.IsOnLayer(lay)):
