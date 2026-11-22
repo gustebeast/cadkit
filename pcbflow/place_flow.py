@@ -807,6 +807,56 @@ def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, k
             say("ROUTABILITY overflow %.2f over %d square(s), %.0f mm, %d via(s); hot %s"
                 % (rout["overflow"], rout["squares_over"], rout["length_mm"], rout["vias"],
                    "; ".join("%.1f at (%.0f, %.0f) %s" % (o, x, y, "/".join(nr)) for o, x, y, nr in rout["hot"])))
+    # ⚠ A PLACER THAT MEASURES OVERFLOW MUST ACT ON IT (user + lead, 2026-11-22): the brain
+    # board's hot squares (U220 / C299 at (156, 113), U210 at (118, 133)) sat beside empty board
+    # the user circled on the render. PCBFLOW_OVERFLOW_SPREAD=1 while measured: loose parts
+    # step out of the plan's overflow (place_spread.propose), the board is laid out and planned
+    # again, and the batch is kept only if the plan overflows less -- else half the batch is
+    # tried, then the pass stops.
+    if rout and os.environ.get("PCBFLOW_OVERFLOW_SPREAD") == "1":
+        import place_spread
+        best, n_keep, batch = rout, 0, int(os.environ.get("PCBFLOW_OSPREAD_BATCH", "12"))
+        for it_ in range(int(os.environ.get("PCBFLOW_OSPREAD_ITERS", "8"))):
+            moves, _sc = place_spread.propose(stem, parts, pl, rules, notes, max_moves=batch, log=say)
+            if not moves:
+                say("SPREAD %d: no loose part can step out of the overflow" % it_)
+                break
+            trial = {k: list(v) for k, v in pl.items()}
+            for ref_, _o, new_, _a, _b, _w in moves:
+                trial[ref_] = new_
+            json.dump(dict(notes, placements=trial), open(stem + ".board.json", "w"), indent=0)
+            rc, out, _t = _run([KICAD_PY, os.path.join(HERE, "layout.py"), stem], log)
+            r2 = None
+            if rc == 0:
+                rc2, out2, _t2 = _run([sys.executable, "-m", "router.globalroute", stem], log)
+                for line in reversed(out2.splitlines()):
+                    try:
+                        r2 = json.loads(line)
+                        break
+                    except ValueError:
+                        continue
+            ok_ = r2 is not None and r2["overflow"] < best["overflow"] - 0.05
+            say("SPREAD %d: %d move(s) [%s] -> overflow %s (best %.2f) %s"
+                % (it_, len(moves), " ".join("%s %.1f>%.1f" % (m_[0], m_[3], m_[4]) for m_ in moves[:12]),
+                   "layout REFUSED" if rc != 0 else ("%.2f over %d" % (r2["overflow"], r2["squares_over"]) if r2 else "?"),
+                   best["overflow"], "KEPT" if ok_ else "dropped"))
+            if ok_:
+                for ref_, o_, new_, _a, _b, _w in moves:
+                    why[ref_] = "spread: stepped out of the plan's overflow from (%.2f, %.2f)" % tuple(o_[:2])
+                pl, best, n_keep = trial, r2, n_keep + len(moves)
+                continue
+            if batch <= 3:
+                break
+            batch //= 2
+        json.dump(dict(notes, placements=pl), open(stem + ".board.json", "w"), indent=0)
+        json.dump(why, open(os.path.join(fd, "provenance.json"), "w"), indent=0)
+        rc, out, _t = _run([KICAD_PY, os.path.join(HERE, "layout.py"), stem], log)   # the board on disk = pl
+        if rc != 0:
+            raise SystemExit("place_flow: layout refused the kept spread placement (see flow/flow.log)")
+        say("SPREAD: %d part(s) moved; overflow %.2f -> %.2f over %d square(s), %.0f mm; hot %s"
+            % (n_keep, rout["overflow"], best["overflow"], best["squares_over"], best["length_mm"],
+               "; ".join("%.1f at (%.0f, %.0f) %s" % (o, x, y, "/".join(nr)) for o, x, y, nr in best["hot"])))
+        rout = best
     if to_routability:
         # --to-routability: a placement change judged by the global plan (seconds) before an
         # hour of route is spent on it -- the spreading pass's A/B (brain_board, 2026-11-17)

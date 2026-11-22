@@ -514,6 +514,16 @@ KINDS = {
 GATE_KINDS = tuple(k for k, v in KINDS.items() if v["gate"] == "broken")
 
 
+def is_snapshot(rule):
+    """A `fixed` hold with "snapshot": true is a REMEMBERED POSITION (where an earlier layout or a
+    window round left the part), not a constraint (lead 2026-11-22: 365 of the brain board's 393
+    fixed rules were snapshots, and no placer could act on overflow past them). place_init still
+    seats the part there; a re-placement pass (place_spread) may move it, under every hard-rule
+    gate, and does not hold it to the snapshot. Mechanical and user-ruled holds (a connector's
+    mate, an outline ruling, a hand placement) stay plain `fixed`."""
+    return rule.get("kind") == "fixed" and bool(rule.get("snapshot"))
+
+
 def is_hard(rule):
     """A rule's hardness: its own `hard`, else its kind's default (KINDS)."""
     if "hard" in rule:
