@@ -1,7 +1,8 @@
 """Every post-route copper writer asks the one frozen-band wall (lead 2026-11-22).
 
     "C:/Program Files/KiCad/10.0/bin/python.exe" test_frozen_wall.py [<dir holding rPS_11a4's
-        routed board as b.kicad_pcb / b.kicad_pro / b.board.json>]
+        routed board as b.kicad_pcb / b.kicad_pro / b.board.json> [<dir holding rPS_11a3's placed
+        board as b.*>]]
 
 1. COVERAGE (no board needed): every function in the post-route writer modules that creates or
    moves a track or via (PCB_TRACK( / PCB_VIA( / PCB_ARC( / .Duplicate() / .SetPosition( /
@@ -13,6 +14,9 @@
    0.6 mm disc on that same band spot. Before the wall rescue_stray_stitches moved it to
    (106.885, 110.306), inside +24V_RIB's band (checked on ck_fzb 4e59444); now it must not
    end in any band.
+4. THE RULE AREAS, on rPS_11a3 (optional second dir, its placed board as b.*): the audio moat
+   (x 86-87, tracks + vias + fills banned) refuses a 3.79 mm VIN_BUS track centred at x 88.39 on
+   B.Cu and any via of radius 0.3 inside it, and lets a 0.25 track at x 88.39 through.
 Exit 0 = PASS. Works on the loaded board only; nothing is saved.
 """
 from __future__ import annotations
@@ -148,11 +152,34 @@ def on_board(d):
     return bad
 
 
+def on_moat(d):
+    try:
+        import wx as _wx
+        _wx.DisableAsserts()
+    except Exception:
+        pass
+    import pcbnew
+    import frozen_wall
+    F = pcbnew.FromMM
+    w = frozen_wall.FrozenWall(pcbnew.LoadBoard(os.path.join(d, "b.kicad_pcb")))
+    bad = []
+    a, e = (F(88.39), F(79.85)), (F(88.39), F(63.45))
+    if w.seg_ok(a, e, "VIN_BUS", F(3.79) / 2, pcbnew.B_Cu):
+        bad.append("a 3.79 mm VIN_BUS track with its edge in the moat passes the wall")
+    if not w.seg_ok(a, e, "VIN_BUS", F(0.25) / 2, pcbnew.B_Cu):
+        bad.append("a 0.25 track 1.39 mm off the moat is refused")
+    if w.via_ok(F(86.5), F(70.0), "VIN_BUS", F(0.3)):
+        bad.append("a via in the moat passes the wall")
+    return bad
+
+
 if __name__ == "__main__":
     bad = coverage()
     print("coverage: %s" % ("ok" if not bad else "%d problem(s)" % len(bad)))
     if len(sys.argv) > 1:
         bad += on_board(os.path.abspath(sys.argv[1]))
+    if len(sys.argv) > 2:
+        bad += on_moat(os.path.abspath(sys.argv[2]))
     for x in bad:
         print("  FAIL:", x)
     print("PASS" if not bad else "FAIL")

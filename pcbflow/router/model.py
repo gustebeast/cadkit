@@ -420,8 +420,15 @@ class Model:
             # nudge RO_1, 2026-11-08). The track field is the true distance to the area
             # (0 inside), and the via ban grows by the via's radius.
             rv = self.via_d / 2.0 + self.margin
+            # ⚠ THE FIELD MUST REACH AS FAR AS THE WIDEST COPPER THAT ASKS IT (brain_board
+            # rPS_11a3, 2026-11-22): it was written only rv + 1.0 (~1.4 mm) out and read FAR
+            # beyond, while a 3.79 mm VIN_BUS run needs 1.9 + clearance -- the router laid it
+            # with its centre 1.38 mm off the audio moat and its edge 0.5 mm inside (DRC
+            # items_not_allowed x5, quality A25 hard, on 3 of 5 esc11 seeds). The other fixed-
+            # copper fields already use self.reach, which includes the widest net.
             win = self._window(min(q[0] for q in pts), min(q[1] for q in pts),
-                               max(q[0] for q in pts), max(q[1] for q in pts), rv + 1.0)
+                               max(q[0] for q in pts), max(q[1] for q in pts),
+                               max(rv + 1.0, self.reach))
             X, Y = grid(win)
             inside = _in_poly(X, Y, pts)
             edge = np.full(X.shape, FAR)

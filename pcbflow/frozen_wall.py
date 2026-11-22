@@ -21,6 +21,12 @@ own clearance of it. The outline, not the fill: the fill may not be poured yet, 
 is the outline knocked back -- copper in the gap still pushes the refill back by the clearance.
 A via passes layer=None and is walled by a band on ANY layer; a track names its layer.
 Bands on the asking copper's own net are never walls.
+
+⚠ AND THE RULE AREAS (brain_board rPS_11a3, 2026-11-22: a VIN_BUS run inside the audio
+domain's 1 mm moat, quality A25 hard). A keep-out that bans tracks or vias is a wall for every
+net, its own edge the limit (edge distance 0, as DRC judges it and as widen_necks already
+did): a track is refused by an area banning tracks on its layer, a via by one banning vias.
+An ask with no layer (a via, or a layer-blind surface path) is refused by either kind.
 """
 import math
 
@@ -36,8 +42,17 @@ def _iu(v):
 class FrozenWall:
     """Built once per writer (outlines do not move after layout; only fills do)."""
 
-    def __init__(self, board):
+    def __init__(self, board, keepouts=True):
         self.bands = []
+        self.keepouts = []
+        if keepouts:
+            for zn in board.Zones():
+                if not zn.GetIsRuleArea() or not (zn.GetDoNotAllowTracks() or zn.GetDoNotAllowVias()):
+                    continue
+                bb = zn.GetBoundingBox()
+                self.keepouts.append(dict(zone=zn, outline=zn.Outline(), tracks=zn.GetDoNotAllowTracks(),
+                                          vias=zn.GetDoNotAllowVias(),
+                                          box=(bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom())))
         for zn in board.Zones():
             if zn.GetIsRuleArea() or zn.GetZoneName() != "frozen":
                 continue
@@ -49,7 +64,7 @@ class FrozenWall:
                                    box=(bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom())))
 
     def __bool__(self):
-        return bool(self.bands)
+        return bool(self.bands or self.keepouts)
 
     @staticmethod
     def _own(b, net):
@@ -74,8 +89,28 @@ class FrozenWall:
                 return b
         return None
 
+    def keepout_at(self, x, y, half, layer=None):
+        """The rule area (dict) copper with half-extent `half` at (x, y) would enter, or None.
+        layer=None: a via (or a layer-blind ask) -- an area banning tracks or vias refuses it."""
+        p = None
+        for k in self.keepouts:
+            if layer is None:
+                if not (k["vias"] or k["tracks"]):
+                    continue
+            elif not k["tracks"] or not k["zone"].IsOnLayer(layer):
+                continue
+            l_, t_, r_, bo = k["box"]
+            if x < l_ - half or x > r_ + half or y < t_ - half or y > bo + half:
+                continue
+            if p is None:
+                p = pcbnew.VECTOR2I(_iu(x), _iu(y))
+            if k["outline"].Contains(p) or k["outline"].Collide(p, _iu(half)):
+                return k
+        return None
+
     def hits(self, x, y, net, half, layer=None):
-        return self.band_at(x, y, net, half, layer) is not None
+        return (self.band_at(x, y, net, half, layer) is not None
+                or self.keepout_at(x, y, half, layer) is not None)
 
     def via_ok(self, x, y, net, radius):
         """A via (all layers) of radius `radius` IU at (x, y)."""
@@ -84,7 +119,7 @@ class FrozenWall:
     def seg_ok(self, a, b, net, half, layer, step=None):
         """A track a->b ((x, y) IU) of half-width `half` on `layer`. Sampled at most every
         `step` IU (default: half a zone clearance, so a band corner cannot slip between)."""
-        if not self.bands:
+        if not (self.bands or self.keepouts):
             return True
         step = step or pcbnew.FromMM(0.1)
         n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / step))
