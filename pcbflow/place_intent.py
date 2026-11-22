@@ -286,6 +286,53 @@ def mirror_back(parts, refs):
     return out
 
 
+def grow_access(parts, rules, n=24):
+    """parts with each `access` part's courtyard grown to hold its tool circle: the convex hull of
+    the courtyard and a tool_d circle round the part's pads (its centre when padless). Every
+    placer and check then keeps other courtyards out of the probe's reach -- an `access` rule that
+    is only a score term is not one. Returns (parts, [refs grown]); idempotent.
+
+    ⚠ `access` WAS ONLY A SCORE (brain_board sqah, 2026-11-22): hard access on all seven test pads
+    placed cell for cell like soft (sqak), and 5 of 7 pads still had a neighbour 0.38-0.71 mm
+    off the pad (quality A33 wants 0.75). place_init used the rule only to order parts."""
+    out, grown = dict(parts), []
+    for r in rules:
+        ref = r.get("ref") if r.get("kind") == "access" else None
+        if ref not in parts or "tool_d" not in r:
+            continue
+        p = parts[ref]
+        pads = [q["xy"] for q in p.get("pads", ()) if q.get("xy") is not None]
+        loc = p.get("crtyd") or []
+        if pads:
+            cx, cy = (sum(q[0] for q in pads) / len(pads), sum(q[1] for q in pads) / len(pads))
+        elif loc:
+            cx, cy = (sum(q[0] for q in loc) / len(loc), sum(q[1] for q in loc) / len(loc))
+        else:
+            cx, cy = 0.0, 0.0
+        rad = float(r["tool_d"]) / 2.0 / math.cos(math.pi / n)     # the polygon circumscribes the circle
+        pts = [(cx + rad * math.cos(2 * math.pi * k / n), cy + rad * math.sin(2 * math.pi * k / n)) for k in range(n)]
+        pts += [tuple(q) for q in loc]
+        pts = sorted(set((round(x, 4), round(y, 4)) for x, y in pts))
+
+        def cross(o, a, b):
+            return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+        lo, hi = [], []
+        for q in pts:
+            while len(lo) >= 2 and cross(lo[-2], lo[-1], q) <= 0:
+                lo.pop()
+            lo.append(q)
+        for q in reversed(pts):
+            while len(hi) >= 2 and cross(hi[-2], hi[-1], q) <= 0:
+                hi.pop()
+            hi.append(q)
+        hull = [list(q) for q in lo[:-1] + hi[:-1]]
+        old = sorted(tuple(round(v, 4) for v in q) for q in loc)
+        if old != sorted(tuple(q) for q in hull):
+            out[ref] = dict(p, crtyd=hull, crtyd_access=float(r["tool_d"]))
+            grown.append(ref)
+    return out, grown
+
+
 def panel_face(rule):
     """A panel rule's face as a distance along its edge's outward direction.
 
