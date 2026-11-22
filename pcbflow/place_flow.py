@@ -296,6 +296,13 @@ def _copper(notes, P, rules):
                 raise SystemExit("place_flow: copper for %s names %s, but no track end lands on that pad "
                                  "(a part moved off its declared copper?)" % (r["net"], lnd))
         done.append(key)
+        if r.get("neck"):
+            # a BOUNDED declared neck (lead 2026-11-22): the power gate accepts this net's neck only while
+            # the fabbed copper is no narrower than min_w and no longer than max_len (widepath.judge)
+            nk = r["neck"]
+            notes.setdefault("declared_necks", []).append(dict(
+                key=key, net=r["net"], frm=nk["from"], to=nk["to"], min_w=float(nk["min_w"]),
+                max_len=float(nk["max_len"]), why=nk.get("why") or r.get("why", "")))
         for t in r.get("tracks", ()):
             notes.setdefault("tracks", []).append([r["net"], t["layer"], float(t["width"]), t["pts"]])
         for v in r.get("vias", ()):
