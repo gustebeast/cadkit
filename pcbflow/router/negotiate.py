@@ -1430,8 +1430,16 @@ class Router(CoupledMixin):
                     k_ = path // (h * w)
                     r_ = path % (h * w)
                     paths.append((k_ * H + (r_ // w + i0)) * W + (r_ % w + j0))
-                done[a_l] = True
-                done[b_l] = True
+                # ⚠ A PART IS ONE NODE FOR THE HOP, NOT FOR THE JOIN (brain_board esc11,
+                # 2026-11-22): every pad of both parts was marked done, the pad the hop never
+                # reached included, so the join below took USB-C J1.B7 as joined to A7 and
+                # left it -- USBA_DM_J / USBB_DM_J / SVC_DM open on every seed with the router
+                # reporting them routed. Only the hop's own copper is done; a piece it touches
+                # merges, and the part's other pads are joined (or reported open) like any
+                # other piece. ROUTER_NODE_ALL_DONE=1 restores the old marking.
+                if self.NODE_ALL_DONE:
+                    done[a_l] = True
+                    done[b_l] = True
             if not legs_ok:
                 # no ordered hop fits in this window: the plain tree, rather than nothing
                 # (a wider window retries the hops first; the last one falls through here)
@@ -3184,6 +3192,7 @@ class Router(CoupledMixin):
     # at NECK_W = wref: the centreline); that disk plus the neighbour's stamp is exactly
     # (wa + wb)/2 + clearance. ROUTER_WIDE_SHARE=0 restores the centreline test.
     WIDE_SHARE = os.environ.get("ROUTER_WIDE_SHARE", "1") == "1"
+    NODE_ALL_DONE = os.environ.get("ROUTER_NODE_ALL_DONE", "0") == "1"
 
     def _disk(self, rr):
         cache = self.__dict__.setdefault("_disk_cache", {})
