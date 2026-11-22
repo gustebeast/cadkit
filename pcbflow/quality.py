@@ -2394,6 +2394,8 @@ def pin_voltage_ratings(ctx):
         out.append((net, True, "%s: %.4g V%s (%s)"
                     % (net, v, " steady, %.4g V transient" % peak if peak != v else "", how)))
         for ref, num in pads:
+            if re.match(r"NT\d", ref):
+                continue            # a net tie is copper (see _tie_parent): no part to rate
             priced += 1
             sub = "%s.%s" % (ref, num)
             part = ctx.fps[ref].GetValue() or ref
