@@ -3215,7 +3215,9 @@ class Router(CoupledMixin):
             self._gr.report()
         todo, pf = self._rounds(list(self.nets), pf0, iters, budget_s)
         self._pf_last = pf
+        self.frozen_audit("after the rounds")
         todo = self._priority_repair(todo, pf)
+        self.frozen_audit("after priority repair")
         self._rip(todo)
         if os.environ.get("OWNROUTE_SNAPSHOT"):        # pair-finish development: replay from here
             import pickle
@@ -3228,6 +3230,7 @@ class Router(CoupledMixin):
             self._fallback_pairs()
         finally:
             self._lock_finish = False
+        self.frozen_audit("after the pair finish")
         if os.environ.get("OWNROUTE_SNAPSHOT_ISLANDS"):  # island-pass development (replay_islands.py)
             import pickle
             with open(os.environ["OWNROUTE_SNAPSHOT_ISLANDS"], "wb") as fh:
@@ -3235,6 +3238,7 @@ class Router(CoupledMixin):
                     n.name: (n.paths, n.necks, n.failed, n.relaxed, getattr(n, "n_open", 0))
                     for n in self.nets}}, fh)
         self._pour_islands()
+        self.frozen_audit("after the island pass")
         self._no_shorts()
         if os.environ.get("OWNROUTE_WORK_LOG"):
             cpu = time.process_time()
@@ -3242,6 +3246,81 @@ class Router(CoupledMixin):
                      % (_WORK[0], cpu, _WORK[0] / max(cpu, 1e-9),
                         " (OWNROUTE_WORK_CLOCK=%g on)" % _WORK_RATE if _WORK_RATE > 0 else ""))
         return [n for n in self.nets if n.failed] + list(getattr(self, "unreachable", ()))
+
+    def _frozen_hits(self, net):
+        """Path indices whose copper enters a FOREIGN frozen band's reach (model.frozen_d):
+        a track cell nearer than its half width + the band's zone clearance, a via nearer
+        than its radius + that clearance on any layer. The net's own land cells are not
+        counted (the pad is there whatever is drawn on it)."""
+        m = self.m
+        if getattr(m, "frozen_d", None) is None or not net.paths:
+            return []
+        H, W = self.H, self.W
+        nid = net.id
+        nvd = getattr(net, "via_d", None) or m.via_d
+        out = []
+        for q, p in enumerate(net.paths):
+            p = np.asarray(p)
+            if p.size == 0:
+                continue
+            k, rc = p // (H * W), p % (H * W)
+            i, j = rc // W, rc % W
+            land = (m.n1[k, i, j] == nid) & (m.d1[k, i, j] <= 1e-6)
+            fn = m.frozen_nn[k, i, j]
+            fd = m.frozen_d[k, i, j]
+            nk = net.necks[q] if q < len(net.necks) and np.asarray(net.necks[q]).size == p.size \
+                else np.zeros(p.size, bool)
+            half = np.where(nk, self.NECK_W, net.width) / 2.0
+            bad = (fn != 0) & (fn != nid) & ~land & (fd < half + m.frozen_zclr[fn] - 1e-6)
+            via = np.nonzero(k[1:] != k[:-1])[0]
+            if via.size:
+                vi, vj = i[via], j[via]
+                fnv, fdv = m.frozen_nn[:, vi, vj], m.frozen_d[:, vi, vj]
+                vb = ((fnv != 0) & (fnv != nid) & (fdv < nvd / 2.0 + m.frozen_zclr[fnv] - 1e-6)).any(axis=0)
+                if vb.any():
+                    bad[via[vb]] = True
+            if bad.any():
+                c = int(rc[np.nonzero(bad)[0][0]])
+                out.append((q, float(m.cx[c % W]), float(m.cy[c // W]),
+                            [n_ for n_, i_ in m.net_id.items() if i_ == int(fn[np.nonzero(bad)[0][0]])][:1]))
+        return out
+
+    def frozen_audit(self, stage, rip=False):
+        """⚠ A FROZEN BAND IS A WALL AT THE END TOO (brain_board esc10 rPS_10a1/10a4, 2026-11-22):
+        negotiate walls the bands (model.frozen_d), yet a GND plane-join via landed INSIDE
+        +5V_BB's band at (90.33, 133.20) from R211.2, and GND / PG_5V copper crossed VIN_CM5's
+        band at U205 -- frozen_check stopped both finishes. _no_shorts only compares nets with
+        nets (occupancy); a band is a zone, not a net, so nothing checked it after the rounds.
+        Called after every copper-writing stage of run() it names the stage that broke the
+        wall (rip=False, a log line); before emit (ownroute._write) it rips what still does:
+        a plane net loses that join, a signal net comes out -- an open beats a cut band."""
+        if getattr(self.m, "frozen_d", None) is None:
+            return 0
+        n_hit = 0
+        for net in self.nets:
+            if net.failed or not net.paths:
+                continue
+            hits = self._frozen_hits(net)
+            if not hits:
+                continue
+            n_hit += 1
+            q, x, y, band = hits[0]
+            self.log("  FROZEN WALL %s: %s, %d path(s) into %s's band, first at (%.2f, %.2f)%s"
+                     % (stage, net.name, len(hits), band[0] if band else "?", x, y,
+                        " -- ripped" if rip else ""))
+            if not rip:
+                continue
+            self._unmark(net)
+            if net.plane:
+                for q, *_ in hits:
+                    net.paths[q] = np.empty(0, np.int64)
+                    if q < len(net.necks):
+                        net.necks[q] = np.zeros(0, bool)
+                net.n_open = getattr(net, "n_open", 0) + len(hits)
+                self._mark(net)
+            else:
+                net.paths, net.necks, net.failed = [], [], True
+        return n_hit
 
     def _no_shorts(self):
         """⚠ NOTHING LEAVES SHARING (output_board mK finish, 2026-11-13): _rip runs after the
