@@ -2295,6 +2295,32 @@ def _pin_rating(ctx, pv, ref, num):
             spec.get("src", ""), spec.get("why", ""), where, spec.get("accepted"))
 
 
+def _tie_parent(ctx, keys, net):
+    """(key, net, [tie refs]) when `net` reaches a declared net through net ties (NT*), else None.
+
+    A net tie is copper, not a part: the nets on its two sides are one conductor and reach one
+    voltage. A Kelvin rail (PB_VCC_K) is born of a tie on its parent (PB_VCC), and asking for
+    its net_volts again would be asking the same question twice -- and every future tie would
+    FAIL A16 until someone remembered to copy the line (lead 2026-11-21). Walked breadth-first,
+    so a chain of ties inherits from the nearest declared net."""
+    seen, todo = {net}, [(net, [])]
+    while todo:
+        n, path = todo.pop(0)
+        for ref, _num, _p in ctx.by_net.get(n, ()):
+            if not re.match(r"NT\d", ref):
+                continue
+            for q in ctx.fps[ref].Pads():
+                m = q.GetNetname()
+                if not m or m in seen:
+                    continue
+                seen.add(m)
+                k = _match_key(keys, m)
+                if k is not None:
+                    return k, m, path + [ref]
+                todo.append((m, path + [ref]))
+    return None
+
+
 ACCEPT_FIELDS = ("v", "by", "date", "why")
 
 
@@ -2341,6 +2367,11 @@ def pin_voltage_ratings(ctx):
         pads = sorted({(r, n) for r, n, _p in ctx.by_net[net]},
                       key=lambda t: _nat("%s.%s" % t))
         key = _match_key(list(decl), net)
+        how = None
+        if key is None:
+            tp = _tie_parent(ctx, list(decl), net)
+            if tp is not None:
+                key, how = tp[0], "inherited from %s through net tie %s" % (tp[1], "/".join(tp[2]))
         if key is None:
             if decl:
                 out.append((net, False,
@@ -2355,7 +2386,7 @@ def pin_voltage_ratings(ctx):
             out.append((net, False, "quality.net_volts[%r] does not give a number for net "
                                     "%s: %r" % (key, net, decl[key])))
             continue
-        how = "declared" if key == net else "declared by %r" % key
+        how = how or ("declared" if key == net else "declared by %r" % key)
         if max(v, peak) <= 0.0:
             out.append((net, True, "%s at %.3g V: nothing to exceed, so its %d pin(s) are "
                                    "not graded (%s)" % (net, v, len(pads), how)))

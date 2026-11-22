@@ -548,6 +548,10 @@ net's steady-state worst case fails. A pin whose rating is below the net's *tran
 case — a clamp, a hot-plug ring, an inductive kick — fails separately, because the two are
 different claims. A net with no declared voltage fails, a pin with no declared rating fails,
 and a board that declares nothing is told it cannot make a claim rather than being passed.
+A net with no entry of its own that is joined to a declared net through a net tie (`NT*`,
+walked through chains of ties) inherits that net's voltage: a tie is copper, so a Kelvin rail
+reaches what its parent reaches. Its own entry, when it has one, wins; with no declared net on
+the far side it fails as undeclared (`test_quality_a16_ties.py`).
 
 **Why.** Every other rule in this file compares the board with itself. This one compares it
 with the parts' datasheets, which is where the nominal voltage stops being the number that
