@@ -85,11 +85,19 @@ def _score(stem, intent, parts_path, parent=None, save=False, budget=900):
 #   =confirm  the parent and the plan's leader only are full-routed; the route decides, as before
 BY_PLAN = os.environ.get("PCBFLOW_CELLS_BY_PLAN", "")
 PLAN_MARGIN = 0.05           # overflow fraction a turn must win by (and at least 0.5 track)
+# PCBFLOW_CELLS_PLAN_WEIGHT=1: these plans count a net's width in tracks (globalroute width_weight).
+# Scoped to place_cells' own plan calls -- GLOBALROUTE_WIDTH_WEIGHT in the flow's environment would
+# also re-weight the detailed router's corridors (negotiate builds a GlobalRouter) and confound an A/B.
+PLAN_WEIGHT = os.environ.get("PCBFLOW_CELLS_PLAN_WEIGHT") == "1"
 
 
 def _plan(stem):
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    env.pop("GLOBALROUTE_WIDTH_WEIGHT", None)
+    if PLAN_WEIGHT:
+        env["GLOBALROUTE_WIDTH_WEIGHT"] = "1"
     p = subprocess.run([sys.executable, "-m", "router.globalroute", stem], capture_output=True, text=True,
-                       cwd=HERE, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+                       cwd=HERE, env=env)
     for line in reversed((p.stdout or "").strip().splitlines()):
         try:
             return json.loads(line)
@@ -262,6 +270,8 @@ def cells(d, intent, parts_path=None, jobs=4, soft=False, log=print):
             raise SystemExit("place_cells: the parent's global plan failed: " + pplan["error"])
         log("place_cells: BY PLAN (%s): parent plan %s" % (BY_PLAN, {k: pplan.get(k) for k in
                                                                       ("overflow", "squares_over", "length_mm", "vias")}))
+        if BY_PLAN == "1":
+            parent = {"by_plan": True, "plan": {k: pplan.get(k) for k in ("overflow", "squares_over", "length_mm", "vias")}}
     if "error" in parent:
         raise SystemExit("place_cells: the parent did not route: " + parent["error"])
     if BY_PLAN != "1":
