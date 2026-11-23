@@ -110,6 +110,27 @@ def _src_hash():
     return _SRC_HASH[0]
 
 
+def _key_bytes(f):
+    """A key input's bytes. A parts file's courtyards enter as their bounding boxes at 0.05 mm.
+    ⚠ KICAD'S COURTYARD CHAIN IS NOT DETERMINISTIC (sc_b / sc_c, 2026-11-23): place_geom's
+    GetCourtyard().Outline(0) of the stock QSOP-16 (U32: 20 um steps, 2.675 / 2.695) came out
+    as two different 12-point chains on identical runs, one with a spurious (-2.205, 2.6949)
+    vertex -- so a parts file never matched byte for byte and the cache never hit. Placement from
+    either was identical (init.json byte-equal)."""
+    if not os.path.exists(f):
+        return b"<none>"
+    if not f.endswith(".parts.json"):
+        return open(f, "rb").read()
+    pj = json.load(open(f, encoding="utf-8"))
+    for p in (pj.get("parts") or {}).values():
+        c = p.get("crtyd")
+        if c:
+            xs, ys = [v[0] for v in c], [v[1] for v in c]
+            p["crtyd"] = [round(round(min(xs) / 0.05) * 0.05, 2), round(round(max(xs) / 0.05) * 0.05, 2),
+                          round(round(min(ys) / 0.05) * 0.05, 2), round(round(max(ys) / 0.05) * 0.05, 2)]
+    return json.dumps(pj, sort_keys=True).encode()
+
+
 def _run_cached(name, cmd, log, d, inputs, outputs, ok=(0,), seed_free=False):
     """_run, memoised under PCBFLOW_STAGE_CACHE: outputs (files or directories) are restored
     on a hit and stored after a run whose rc is in ok. Without the variable it is _run."""
@@ -121,7 +142,7 @@ def _run_cached(name, cmd, log, d, inputs, outputs, ok=(0,), seed_free=False):
     h.update("\0".join(c.replace(d, "<D>") for c in cmd).encode())
     for f in inputs:
         h.update(os.path.basename(f).encode())
-        h.update(open(f, "rb").read() if os.path.exists(f) else b"<none>")
+        h.update(_key_bytes(f))
     h.update(_src_hash().encode())
     for k in sorted(os.environ):
         if (k.startswith(("PCBFLOW_", "OWNROUTE_", "CLOSE_", "PLACE_")) and k not in _KEY_ENV_SKIP
