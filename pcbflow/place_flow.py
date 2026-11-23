@@ -52,6 +52,7 @@ from __future__ import annotations
 import _nowindow  # noqa: F401  (no console windows on Windows: _nowindow.py)
 import argparse
 import collections
+import hashlib
 import json
 import numpy as np
 import math
@@ -79,6 +80,79 @@ def _run(cmd, log, cwd=HERE, env=None):
     log.write("$ %s\n%s\n[rc %d, %.0f s]\n\n" % (" ".join(cmd), out, p.returncode, time.time() - t))
     log.flush()
     return p.returncode, out, time.time() - t
+
+
+# PCBFLOW_STAGE_CACHE=<dir> (opt-in, bronner 2026-11-23): place_init and place_cells are
+# deterministic in their inputs -- two seeds of one A/B arm placed all 455 brain_board parts
+# identically (abB/abC 2026-11-22) -- yet each route re-ran them, ~63 min of a ~2.5 h route.
+# A stage is keyed on its command (the trial dir masked), the BYTES of its input files, the
+# pcbflow + router sources, and the PCBFLOW_/OWNROUTE_/CLOSE_/PLACE_ environment. Left out:
+# OWNROUTE_SEED (a route seed samples ROUTING noise; place_cells' cell choice is placement,
+# shared by every seed of an arm) and PCBFLOW_PROJECT (a scratch KiCad project path).
+_KEY_ENV_SKIP = {"OWNROUTE_SEED", "PCBFLOW_PROJECT"}
+_SRC_HASH = []
+
+
+def _src_hash():
+    if not _SRC_HASH:
+        h = hashlib.sha256()
+        for root, dirs, files in os.walk(HERE):
+            dirs[:] = sorted(x for x in dirs if not x.startswith((".", "__")))
+            for f in sorted(files):
+                if f.endswith(".py"):
+                    h.update(f.encode())
+                    h.update(open(os.path.join(root, f), "rb").read())
+        _SRC_HASH.append(h.hexdigest())
+    return _SRC_HASH[0]
+
+
+def _run_cached(name, cmd, log, d, inputs, outputs, ok=(0,)):
+    """_run, memoised under PCBFLOW_STAGE_CACHE: outputs (files or directories) are restored
+    on a hit and stored after a run whose rc is in ok. Without the variable it is _run."""
+    root = os.environ.get("PCBFLOW_STAGE_CACHE")
+    if not root:
+        return _run(cmd, log)
+    h = hashlib.sha256()
+    h.update(name.encode())
+    h.update("\0".join(c.replace(d, "<D>") for c in cmd).encode())
+    for f in inputs:
+        h.update(os.path.basename(f).encode())
+        h.update(open(f, "rb").read() if os.path.exists(f) else b"<none>")
+    h.update(_src_hash().encode())
+    for k in sorted(os.environ):
+        if k.startswith(("PCBFLOW_", "OWNROUTE_", "CLOSE_", "PLACE_")) and k not in _KEY_ENV_SKIP:
+            h.update(("%s=%s\0" % (k, os.environ[k])).encode())
+    key = h.hexdigest()[:20]
+    c = os.path.join(root, name + "_" + key)
+    if os.path.exists(os.path.join(c, "done.json")):
+        meta = json.load(open(os.path.join(c, "done.json"), encoding="utf-8"))
+        for i, o in enumerate(outputs):
+            src = os.path.join(c, "o%d" % i)
+            if os.path.isdir(src):
+                shutil.rmtree(o, ignore_errors=True)
+                shutil.copytree(src, o)
+            elif os.path.exists(src):
+                shutil.copy(src, o)
+        log.write("$ %s\n[STAGE CACHE HIT %s: %s, first run %.0f s]\n%s\n\n" % (" ".join(cmd), name, key, meta["s"],
+                                                                              meta["out"]))
+        log.flush()
+        print("place_flow: stage cache hit: %s %s (saves %.0f s)" % (name, key, meta["s"]))
+        return meta["rc"], meta["out"], 0.0
+    rc, out, s = _run(cmd, log)
+    if rc in ok:
+        tmp = c + ".tmp%d" % os.getpid()
+        os.makedirs(tmp, exist_ok=True)
+        for i, o in enumerate(outputs):
+            if os.path.isdir(o):
+                shutil.copytree(o, os.path.join(tmp, "o%d" % i))
+            elif os.path.exists(o):
+                shutil.copy(o, os.path.join(tmp, "o%d" % i))
+        json.dump({"rc": rc, "out": out, "s": s, "cmd": cmd}, open(os.path.join(tmp, "done.json"), "w", encoding="utf-8"))
+        try:
+            os.rename(tmp, c)           # first writer wins; a concurrent twin's copy is left as .tmp
+        except OSError:
+            pass
+    return rc, out, s
 
 
 def _intent(rules, parts, notes, net_path, auto, singles=False):
@@ -645,7 +719,9 @@ def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, k
 
     # 2. place_init, place_cells
     init = os.path.join(fd, "init.json")
-    rc, out, T["place_init"] = _run([sys.executable, "place_init.py", stem, ip, "--out", init], log)
+    rc, out, T["place_init"] = _run_cached("place_init", [sys.executable, "place_init.py", stem, ip, "--out", init], log, d,
+                                         [stem + ".net", stem + ".board.json", parts_path, ip],
+                                         [init, init[:-5] + ".why.json", init[:-5] + ".grow.json"], ok=(0, 3))
     if rc not in (0, 3):
         raise SystemExit("place_flow: place_init failed (see flow/flow.log)\n" + out[-800:])
     init_log = [line for line in out.splitlines() if line.startswith("place_init:")]
@@ -779,7 +855,8 @@ def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, k
     # place_cells keeps its own work in <dir>/cells; a stale parent route there would be a
     # different placement's
     shutil.rmtree(os.path.join(d, "cells"), ignore_errors=True)
-    rc, out, T["place_cells"] = _run(cmd, log)
+    rc, out, T["place_cells"] = _run_cached("place_cells", cmd, log, d, [stem + ".net", stem + ".board.json", parts_path, ip],
+                                          [stem + ".cells.json", os.path.join(d, "cells")])
     if rc != 0:
         raise SystemExit("place_flow: place_cells failed (see flow/flow.log)\n" + out[-800:])
     cells_log = [line for line in out.splitlines() if line.startswith("place_cells:")]
