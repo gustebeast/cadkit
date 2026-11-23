@@ -86,10 +86,14 @@ def _run(cmd, log, cwd=HERE, env=None):
 # deterministic in their inputs -- two seeds of one A/B arm placed all 455 brain_board parts
 # identically (abB/abC 2026-11-22) -- yet each route re-ran them, ~63 min of a ~2.5 h route.
 # A stage is keyed on its command (the trial dir masked), the BYTES of its input files, the
-# pcbflow + router sources, and the PCBFLOW_/OWNROUTE_/CLOSE_/PLACE_ environment. Left out:
-# OWNROUTE_SEED (a route seed samples ROUTING noise; place_cells' cell choice is placement,
-# shared by every seed of an arm) and PCBFLOW_PROJECT (a scratch KiCad project path).
-_KEY_ENV_SKIP = {"OWNROUTE_SEED", "PCBFLOW_PROJECT"}
+# pcbflow + router sources, and the PCBFLOW_/OWNROUTE_/CLOSE_/PLACE_ environment, less
+# PCBFLOW_PROJECT (a scratch KiCad project path). OWNROUTE_SEED is left out ONLY for a
+# seed_free stage (place_init: no route in it).
+# ⚠ PLACE_CELLS IS SEED-DEPENDENT (tpC_s1 / tpC_s2, 2026-11-23): abB/abC agreed only because
+# every cell turn there had no room. With U205 free, the two seeds' 900 s parent routes ended
+# 82 v 59 open and kept U205 at 90 v 270 -- the cell choice samples route noise, so sharing it
+# across seeds would make an A/B's two samples one. place_cells is cached per seed (a re-run).
+_KEY_ENV_SKIP = {"PCBFLOW_PROJECT"}
 _SRC_HASH = []
 
 
@@ -106,7 +110,7 @@ def _src_hash():
     return _SRC_HASH[0]
 
 
-def _run_cached(name, cmd, log, d, inputs, outputs, ok=(0,)):
+def _run_cached(name, cmd, log, d, inputs, outputs, ok=(0,), seed_free=False):
     """_run, memoised under PCBFLOW_STAGE_CACHE: outputs (files or directories) are restored
     on a hit and stored after a run whose rc is in ok. Without the variable it is _run."""
     root = os.environ.get("PCBFLOW_STAGE_CACHE")
@@ -120,7 +124,8 @@ def _run_cached(name, cmd, log, d, inputs, outputs, ok=(0,)):
         h.update(open(f, "rb").read() if os.path.exists(f) else b"<none>")
     h.update(_src_hash().encode())
     for k in sorted(os.environ):
-        if k.startswith(("PCBFLOW_", "OWNROUTE_", "CLOSE_", "PLACE_")) and k not in _KEY_ENV_SKIP:
+        if (k.startswith(("PCBFLOW_", "OWNROUTE_", "CLOSE_", "PLACE_")) and k not in _KEY_ENV_SKIP
+                and not (seed_free and k == "OWNROUTE_SEED")):
             h.update(("%s=%s\0" % (k, os.environ[k])).encode())
     key = h.hexdigest()[:20]
     c = os.path.join(root, name + "_" + key)
@@ -721,7 +726,8 @@ def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, k
     init = os.path.join(fd, "init.json")
     rc, out, T["place_init"] = _run_cached("place_init", [sys.executable, "place_init.py", stem, ip, "--out", init], log, d,
                                          [stem + ".net", stem + ".board.json", parts_path, ip],
-                                         [init, init[:-5] + ".why.json", init[:-5] + ".grow.json"], ok=(0, 3))
+                                         [init, init[:-5] + ".why.json", init[:-5] + ".grow.json"], ok=(0, 3),
+                                         seed_free=True)
     if rc not in (0, 3):
         raise SystemExit("place_flow: place_init failed (see flow/flow.log)\n" + out[-800:])
     init_log = [line for line in out.splitlines() if line.startswith("place_init:")]
