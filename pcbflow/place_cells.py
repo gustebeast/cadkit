@@ -85,17 +85,15 @@ def _score(stem, intent, parts_path, parent=None, save=False, budget=900):
 #   =confirm  the parent and the plan's leader only are full-routed; the route decides, as before
 BY_PLAN = os.environ.get("PCBFLOW_CELLS_BY_PLAN", "")
 PLAN_MARGIN = 0.05           # overflow fraction a turn must win by (and at least 0.5 track)
-# PCBFLOW_CELLS_PLAN_WEIGHT=1: these plans count a net's width in tracks (globalroute width_weight).
-# Scoped to place_cells' own plan calls -- GLOBALROUTE_WIDTH_WEIGHT in the flow's environment would
-# also re-weight the detailed router's corridors (negotiate builds a GlobalRouter) and confound an A/B.
-PLAN_WEIGHT = os.environ.get("PCBFLOW_CELLS_PLAN_WEIGHT") == "1"
+# The PLAIN plan ranks the turns. A width-weighted plan (globalroute width_weight) was tried and
+# dropped (calibration 2026-11-23, 183 finished brain_board trials: it picked the better-routing
+# placement in 4/16 clear pairs where the plain plan picked 12/16) -- it is a diagnostic
+# (router/bottleneck.py), not a score. Kept out of these plans explicitly.
 
 
 def _plan(stem):
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     env.pop("GLOBALROUTE_WIDTH_WEIGHT", None)
-    if PLAN_WEIGHT:
-        env["GLOBALROUTE_WIDTH_WEIGHT"] = "1"
     p = subprocess.run([sys.executable, "-m", "router.globalroute", stem], capture_output=True, text=True,
                        cwd=HERE, env=env)
     for line in reversed((p.stdout or "").strip().splitlines()):
