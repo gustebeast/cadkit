@@ -265,9 +265,8 @@ def place(parts, notes, rules, keep=()):
     placement choice. A group needed a fixed anchor before, so a cell had to be pinned or
     dissolved into free parts that the legaliser then scattered."""
     _RELEASED.clear()
-    if os.environ.get("PCBFLOW_SNAPSHOT_RELEASE", "1") == "1":
-        rules, rel_ = _release_snapshots(parts, notes, rules, keep)
-        _RELEASED.extend(rel_)
+    rules, rel_ = _release_snapshots(parts, notes, rules, keep)
+    _RELEASED.extend(rel_)
     back = pi.back_refs(rules)
     if back:
         return _place_two_sided(parts, notes, rules, keep, back)
