@@ -103,6 +103,10 @@ _LOCAL = threading.local()
 _ENV_NAME = __import__("re").compile(r"^[A-Z][A-Z0-9]*_[A-Z0-9_]+$")
 
 
+# numpy's index helpers: module-level singletons with no state (np.c_ is a CClass)
+_NP_INDEXERS = frozenset({"CClass", "RClass", "IndexExpression", "MGridClass", "OGridClass"})
+
+
 class _Unkeyable(Exception):
     pass
 
@@ -358,6 +362,11 @@ class _Namer:
             return "partial(%s;%s;%s)" % (self.val(x.func), self.val(x.args), self.val(x.keywords))
         if isinstance(x, types.MethodType):
             return "method(%s;%s)" % (self.val(x.__func__), self.val(x.__self__))
+        if x is kept:
+            # a NESTED kept call (a part that keeps a piece of itself): what it returns is keyed by
+            # what it is given, and the caller's own reads hash that -- walking kept's code reached
+            # os.environ and left every such part unkeyable, redrawn each call (2026-11-23)
+            return "kept"
         if isinstance(x, types.FunctionType):
             return self._memo(x, self.function)
         if isinstance(x, (types.BuiltinFunctionType, types.BuiltinMethodType)):
@@ -377,9 +386,15 @@ class _Namer:
                 return "npfn:" + x.__name__
             if hasattr(x, "item"):                                      # a numpy scalar
                 return "np:%r" % (x.item(),)
+            if type(x).__name__ in _NP_INDEXERS:                        # np.c_, np.r_, ...: no state
+                return "np:" + type(x).__name__
         import enum
         if isinstance(x, enum.Enum):
             return "enum:%s.%s" % (self.klass(type(x)), x.name)
+        if isinstance(x, (weakref.WeakKeyDictionary, weakref.WeakValueDictionary)):
+            # a weak map is a memo by nature -- keyed by live objects, it cannot outlive them, so
+            # nothing a result depends on lives in it (cadkit.web.finishes' measure memo, 2026-11-23)
+            return "weak-memo"
         cls = type(x)
         own = getattr(cls, "__kept_key__", None)
         if own is not None:                  # the object says what it is (cadkit.board_geom.Boards)
