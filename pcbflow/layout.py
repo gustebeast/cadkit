@@ -4569,7 +4569,8 @@ def _inside_many(outline, X, Y, margin):
 
 
 def _pour_pad_vias(board, specs, via_d=0.6, via_drill=0.3, clr=0.2, hole_gap=0.45, filled=False,
-                   zone_clr=None, outline=None, small_spill=False, escapes=(), bands=()):
+                   zone_clr=None, outline=None, small_spill=False, escapes=(), bands=(),
+                   declared_vias=(), declared_tracks=()):
     """A via ARRAY in each big land that feeds a current-carrying pour on another layer.
 
     ⚠ ONE VIA IS A CHOKE POINT (output_power, 2026-11-13). auto_pour moved the 5-10 A nets
@@ -4613,6 +4614,27 @@ def _pour_pad_vias(board, specs, via_d=0.6, via_drill=0.3, clr=0.2, hole_gap=0.4
         if tr.GetClass() == "PCB_VIA":
             holes.append((tr.GetPosition().x, tr.GetPosition().y, tr.GetDrillValue() / 2.0))
         foreign.append(tr)
+    # ⚠ DECLARED COPPER IS LAID AFTER THIS PASS, SO IT MUST BE SEEN HERE (brain_board ec2, lead
+    # 2026-11-25): eco_d's three declared vias in R112.2 went down 0.2 mm from the four this pass had
+    # put in the same land -- overlapping 0.3 mm holes. The notes' vias are holes and the notes'
+    # tracks are foreign copper to every site below (and to _spill_vias, which shares both lists);
+    # the tracks are built off-board, never added. declared_hole_faults stays as the backstop.
+    nets_ = {n.GetNetname(): n for n in board.GetNetInfo().NetsByName().values()}
+    decl_ = []                     # (net, IU point): a declared via in a land counts toward its array
+    for v_ in declared_vias:
+        q_ = _to_board(v_[1], v_[2])
+        decl_.append((v_[0], q_))
+        holes.append((q_.x, q_.y, pcbnew.FromMM(float(v_[3]) if len(v_) > 3 else 0.3) / 2.0))
+    for net_, layer_, width_, pts_ in declared_tracks:
+        for a_, b_ in zip(pts_, pts_[1:]):
+            t_ = pcbnew.PCB_TRACK(board)
+            t_.SetStart(_to_board(*a_))
+            t_.SetEnd(_to_board(*b_))
+            t_.SetWidth(pcbnew.FromMM(width_))
+            t_.SetLayer(_LAYERS[layer_])
+            if net_ in nets_:
+                t_.SetNet(nets_[net_])
+            foreign.append(t_)
     fps = {fp.GetReference(): fp for fp in board.GetFootprints()}
     thick = pcbnew.ToMM(board.GetDesignSettings().GetBoardThickness()) or 1.6
     one = math.pi * (via_drill / 2.0) ** 2 * thick         # mm3 one barrel holds
@@ -4699,7 +4721,7 @@ def _pour_pad_vias(board, specs, via_d=0.6, via_drill=0.3, clr=0.2, hole_gap=0.4
             y0 = bb.GetCenter().y - (ny - 1) * pitch / 2.0
             sites = sorted(((x0 + i * pitch, y0 + j * pitch) for i in range(nx) for j in range(ny)),
                            key=lambda q: math.hypot(q[0] - c.x, q[1] - c.y))
-            made = 0
+            made = sum(1 for n_, q_ in decl_ if n_ == s["net"] and pad.HitTest(q_, 0))
             for x, y in sites:
                 if made >= min(want, cap):
                     break
@@ -6665,7 +6687,8 @@ def build(stem):
                 (((notes.get("quality") or {}).get("fab")) or {}).get("via_in_pad")),
                 zone_clr=notes.get("zone_clearance"), outline=_outline_pts(notes),
                 small_spill=bool(notes.get("pour_spill_small")), escapes=notes.get("band_escapes") or (),
-                bands=[z for z in notes.get("zones", ()) if isinstance(z, dict) and z.get("frozen")]):
+                bands=[z for z in notes.get("zones", ()) if isinstance(z, dict) and z.get("frozen")],
+                declared_vias=notes.get("vias", ()), declared_tracks=notes.get("tracks", ())):
             print("  pour vias: " + _l)
 
 
