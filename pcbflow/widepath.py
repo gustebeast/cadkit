@@ -199,11 +199,16 @@ def neck_length(width, holes, A, B, res, t, need):
                                  ((LO, HI), (HI, LO), ((LO, LO), (HI, HI)))):    # (r, c+1) -> (r+1, c)
             a, b = ix[sl_a], ix[sl_b]
             ok = (a >= 0) & (b >= 0)
-            f = 1.0
-            if side is not None:
+            if side is None:
+                ca, cb = c[sl_a][ok], c[sl_b][ok]
+            else:
                 ok &= (ix[side[0]] >= 0) & (ix[side[1]] >= 0)
-                f = np.float32(np.sqrt(2.0))
-            ca, cb = c[sl_a][ok] * f, c[sl_b][ok] * f
+                # ⚠ a diagonal step passes BETWEEN its two orthogonal neighbours: it costs the
+                # narrow rate if either is narrow. Free, it hopped a one-pixel line of narrow
+                # pixels across a pinch (motor_ctrl +24V_LED, brain SW read neck 0.00 under need)
+                sd = np.maximum(c[side[0]], c[side[1]])[ok]
+                r2 = np.float32(np.sqrt(2.0))
+                ca, cb = np.maximum(c[sl_a][ok], sd) * r2, np.maximum(c[sl_b][ok], sd) * r2
             a, b = a[ok], b[ok]
             rows += [a, b]
             cols += [b, a]
