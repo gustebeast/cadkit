@@ -3514,6 +3514,8 @@ def test_pad_access(ctx):
 #   package pairs it lists; a datasheet "cap at the pin" layout may be waived, with its cite.
 ASM_EXCESS = {"chip_small": 0.15}
 ASM_EXCESS_DEFAULT = 0.25
+ASM_TOL = 0.02     # geometry, not slack: arcs to polygons and Fab line widths read two parts seated
+                   # courtyard to courtyard ~0.01 under the excess sum (optical PD / U: 0.49 of 0.50)
 _ASM_CLASS = [("chip_small", r"_(01005|0201|0402)_"), ("chip0603", r"_0603_"), ("chip0805", r"_0805_"),
               ("chip1206", r"_1206_"), ("BGA", r"BGA"), ("QFN", r"QFN|DFN|[^O]SON|X2SON|LGA"),
               ("QFP", r"QFP"), ("SOP", r"SOIC|SSOP|TSSOP|MSOP|SOP"), ("SOT", r"SOT|SC-70|SC70")]
@@ -3543,15 +3545,19 @@ def _asm_extent(fp):
     tie, drawn ON another part's pad). Polygons, not boxes: a 10 x 10 can's box covers the corner
     a 0603 sits in (brain_board C314 / R308 read 0.00 by boxes)."""
     import numpy as np
-    if fp.GetCourtyard(pcbnew.B_CrtYd if fp.IsFlipped() else pcbnew.F_CrtYd).OutlineCount() == 0:
+    crt = fp.GetCourtyard(pcbnew.B_CrtYd if fp.IsFlipped() else pcbnew.F_CrtYd)
+    if crt.OutlineCount() == 0:
         return None
+    cb = crt.BBox()
     ps = pcbnew.SHAPE_POLY_SET()
     cu = pcbnew.B_Cu if fp.IsFlipped() else pcbnew.F_Cu
     fab = pcbnew.B_Fab if fp.IsFlipped() else pcbnew.F_Fab
     for q in fp.Pads():
         q.TransformShapeToPolygon(ps, cu, 0, pcbnew.FromMM(0.005), pcbnew.ERROR_INSIDE)
     for g in fp.GraphicalItems():
-        if g.GetLayer() == fab and g.GetClass() == "PCB_SHAPE":
+        # the body, not the Fab layer's markers: a pin-1 arrow drawn past the courtyard (optical U14's
+        # WQFN read 5.4 mm wide) is not part of the part
+        if g.GetLayer() == fab and g.GetClass() == "PCB_SHAPE" and cb.Contains(g.GetBoundingBox()):
             g.TransformShapeToPolygon(ps, fab, 0, pcbnew.FromMM(0.005), pcbnew.ERROR_INSIDE)
     segs = []
     for i in range(ps.OutlineCount()):
@@ -3606,10 +3612,10 @@ def assembly_spacing(ctx):
             d = _asm_gap(ea, eb)
             hard = ASM_EXCESS.get(ca, ASM_EXCESS_DEFAULT) + ASM_EXCESS.get(cb, ASM_EXCESS_DEFAULT)
             rec = _ASM_REC.get((ca, cb))
-            if d >= max(hard, rec or 0.0) + 1e-6 or d > 2.0:
+            if d >= max(hard - ASM_TOL, rec or 0.0) - 1e-6 or d > 2.0:
                 continue
             subj = "/".join(sorted((a, b), key=_nat))
-            if d < hard - 1e-6:
+            if d < hard - ASM_TOL - 1e-6:
                 out.append((subj, False, "%s %.2f mm apart (%s / %s), under IPC-7351B medium density %.2f "
                                          "(JLC's assembly terms; no exception)" % (subj, d, ca or "part", cb or "part", hard)))
             else:
