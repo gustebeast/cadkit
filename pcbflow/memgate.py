@@ -370,8 +370,10 @@ def run(kind, need, cap, margin, max_jobs, cmd, need_fixed=False):
         jobs.pop(str(me), None)
         _save("running.json", jobs)
         _save("peaks.json", _load("peaks.json", []) + [rec])
-    print("memgate: %s done rc %s in %.0f min -- peak RAM %.2f GB, peak commit %.2f GB%s" % (
-        kind, p.returncode, rec["minutes"], rec["peak_ram_gb"], rec["peak_commit_gb"],
+    # the job's OWN status: a nonzero one reads FAIL, never "done" (2026-11-28: two dead fold
+    # arms, exit 1 and a timeout's 124, logged "done rc 0" because the wrapper script exited 0)
+    print("memgate: %s %s rc %s in %.0f min -- peak RAM %.2f GB, peak commit %.2f GB%s" % (
+        kind, "done" if p.returncode == 0 else "FAIL", p.returncode, rec["minutes"], rec["peak_ram_gb"], rec["peak_commit_gb"],
         " (CAP %.1f GB HIT)" % cap if rec["cap_hit"] else ""), flush=True)
     return p.returncode
 
