@@ -885,6 +885,12 @@ def flow(d, intent_path, auto=True, soft=False, skip_finish=False, fold=False, k
     if hov_:
         raise SystemExit("place_flow: intent refused -- %d pair(s) of held parts overlap (two holds the "
                          "placer seats as told):\n  %s" % (len(hov_), "\n  ".join(hov_[:20])))
+    # declared copper rides on held parts only (place_intent.unheld_copper): an unheld part the
+    # copper names is turned or moved by the placement, and layout refuses the board an hour in
+    uc_ = pi.unheld_copper(rules)
+    if uc_:
+        raise SystemExit("place_flow: intent refused -- %d declared-copper pad(s) on parts that are not "
+                         "held:\n  %s" % (len(uc_), "\n  ".join(uc_[:20])))
     # an `access` / `mate` part's courtyard holds its reach (tool circle, plug stroke), ON DISK like the back side above, so
     # place_init, place_cells and every check keep neighbours out of the probe's reach
     parts, grown_ = pi.grow_reach(parts, rules)

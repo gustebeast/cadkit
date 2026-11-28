@@ -3055,3 +3055,33 @@ def hold_overlaps(rules, parts, values=None, tol=0.01):
                 c = np.mean(np.concatenate(W[a] + W[b]), axis=0)
                 out.append("%s x %s: held shapes overlap %.2f mm near (%.2f, %.2f)" % (a, b, dep, c[0], c[1]))
     return out
+
+
+def unheld_copper(rules):
+    """Declared copper on a part that is not held: [line]. A `copper` rule's tracks are board
+    coordinates; the pads it names ("on") must be held (a `fixed` / `pin` / `panel` rule that is
+    not a snapshot, or a member of a group whose anchor is so held), or a placement change turns
+    the part off its copper and layout refuses the board an hour into the run.
+
+    ⚠ ONE HOLD TURNED ITS NEIGHBOUR (brain_board fold17, 2026-11-28): p25 held U38 at rot 180;
+    place_init turned the free U36 beside it 0 -> 90, and layout stopped both seeds on "copper
+    for V5_PRE names U36.5, but no track end lands on that pad" -- the eco U36.5 / U36.6 off-pad
+    vias were drawn for U36 at 0. The better fix, later: pad-relative ECO copper that moves with
+    its part, so no hold is needed."""
+    held = {}
+    for r in rules:
+        if r.get("kind") in ("fixed", "pin", "panel") and r.get("ref"):
+            held[r["ref"]] = not is_snapshot(r) if r.get("kind") == "fixed" else True
+    anchor = {m: r["anchor"] for r in rules if r.get("kind") == "group" for m in r.get("members", {})}
+    out = []
+    for r in rules:
+        if r.get("kind") != "copper":
+            continue
+        for lnd in r.get("on", ()):
+            ref = lnd.split(".", 1)[0]
+            if held.get(ref) or held.get(anchor.get(ref)):
+                continue
+            out.append("%s: copper %r is drawn on %s, and %s is not held -- hold %s (fixed, a hold "
+                       "class and a why), or its copper goes when the placement moves it"
+                       % (r.get("net"), r.get("key") or "", lnd, ref, ref))
+    return out
