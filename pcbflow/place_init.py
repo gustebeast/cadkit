@@ -270,7 +270,6 @@ def place(parts, notes, rules, keep=()):
 
 GROUND = re.compile(r"^(A|P|D|S)?GND(_.*)?$|_GND$")
 FACE_REACH = 6.0     # mm: a decap with no rule serves the nearest IC pad of its supply net this close
-HARD_HOLDS = ("mate", "mechanical", "user", "physical")
 
 
 def face_decaps(parts, rules, pl):
@@ -286,18 +285,22 @@ def face_decaps(parts, rules, pl):
     wide net (GND, +3V3D) has none, so a cap's two turns tie and it keeps the first. A hand
     hold (fixed C129 rot 180) then crowded U1 out of compute (po25 NO ROOM). The turn is
     about the part's own centre, so a two-pad courtyard symmetric about it is unchanged: no new
-    overlap. Group members (a designed cell) and hard holds are never turned -- a held crossed
-    decap is said by name, for the hold to be fixed.
+    overlap. Group members (a designed cell) and held parts are never turned -- a held crossed
+    decap is said by name, for the hold to be fixed -- except a snapshot, which is turned and
+    released (RELEASED_REFS, the hand-off).
 
     The served pin is the rule's own (near / decap target or pin, on the supply net), else the
     nearest pad of the supply net on a part of 3+ pads within FACE_REACH; the ground pin is that
     part's ground pad nearest the served pin."""
     out = []
     P = pi.Placed(parts, pl)
-    held = {}
+    held, snap = {}, set()
     for r in rules:
         if r.get("kind") in ("fixed", "pin", "panel", "rot") and r.get("ref"):
-            held[r["ref"]] = r.get("hold") or r["kind"]
+            if pi.is_snapshot(r):
+                snap.add(r["ref"])
+            else:
+                held[r["ref"]] = r.get("hold") or r["kind"]
     members = {m for r in rules if r.get("kind") == "group" for m in r.get("members", {})}
     want = {}
     for r in rules:
@@ -358,7 +361,13 @@ def face_decaps(parts, rules, pl):
             continue
         cy = np.asarray(p["crtyd"] or [[0, 0]], float)
         sym = np.allclose(cy.min(axis=0), -cy.max(axis=0), atol=0.02)
-        if ref in held and held[ref] in HARD_HOLDS:
+        # ⚠ EVERY HOLD BUT A SNAPSHOT KEEPS ITS TURN (brain_board fold18, 2026-11-28): only the four
+        # hard classes were skipped, so C165 / C202 / C224 -- snapshot-held at rot 90, hard: true --
+        # were turned to 270 and place_flow's BROKEN gate stopped both seeds before layout. A
+        # snapshot is a remembered seat a re-placement may change: the cap is turned and its
+        # snapshot RELEASED through the hand-off (RELEASED_REFS), as _release_snapshots releases
+        # one under a hard rule. Any other hold (class, pin, panel, rot) keeps it, said by name.
+        if ref in held:
             out.append(("DECAP CROSSED (held %s): %s at rot %g faces %s.%s (%s) the wrong way -- turn the "
                         "hold 180" % (held[ref], ref, pl[ref][2], a, num, S), None))
             continue
@@ -371,6 +380,12 @@ def face_decaps(parts, rules, pl):
         P = pi.Placed(parts, pl)
         out.append(("DECAP FACED: %s %g -> %g (its %s pad %.2f -> %.2f mm from %s.%s; %s pad toward %s.%s's %s pin)"
                     % (ref, old, pl[ref][2], S, now, swap, a, num, G, a, num, G), ref))
+        if ref in snap:
+            line = "SNAPSHOT RELEASED: %s turned 180 to face %s.%s (face_decaps)" % (ref, a, num)
+            out.append((line, None))
+            _RELEASED.append(line)
+            if ref not in RELEASED_REFS:
+                RELEASED_REFS.append(ref)
     return out
 
 

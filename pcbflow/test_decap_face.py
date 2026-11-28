@@ -11,6 +11,10 @@ parts.json) at fold16's poses.
    U16.8 / U16.9 -- turned to 0 (the served pin found as the nearest VIN_BRAIN pad).
 4. C97 held "physical" at 180: not turned, a DECAP CROSSED (held physical) line instead.
 5. C97 as a group member: not turned (a designed cell).
+6. fold18's shape -- C97 snapshot-held with hard: true and no hold class: turned, and RELEASED
+   (a SNAPSHOT RELEASED line, RELEASED_REFS names it, and place_flow._drop_released drops its
+   rule), so the BROKEN gate does not grade it against the rot it left (fold18 stopped there).
+7. C97 held by any other class ("transient"), or by a rot rule: not turned, DECAP CROSSED.
 Exit 0 = PASS.
 """
 import copy
@@ -75,6 +79,31 @@ pl, lines = run(POSE, [NEAR, grp])
 print("5:", lines)
 if pl["C97"][2] != 180.0:
     bad.append("5: a group member was turned")
+# 6.
+f18 = {"kind": "fixed", "ref": "C97", "xy": [-22.915, -9.7], "rot": 180.0, "hard": True, "snapshot": True}
+PI.RELEASED_REFS.clear()
+PI._RELEASED.clear()
+pl, lines = run(POSE, [NEAR, f18])
+print("6:", lines, PI.RELEASED_REFS)
+if pl["C97"][2] != 0.0 or "C97" not in PI.RELEASED_REFS or not any(l.startswith("SNAPSHOT RELEASED: C97") for l in lines):
+    bad.append("6: a snapshot-held crossed cap wants turning and releasing: rot %g, released %r"
+               % (pl["C97"][2], PI.RELEASED_REFS))
+src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "place_flow.py"), encoding="utf-8").read()
+a_ = src.index("def _drop_released")
+ns = {"pi": pi}
+exec(compile(src[a_:src.index("\n\n", a_)], "place_flow._drop_released", "exec"), ns)
+kept, _ = ns["_drop_released"]([NEAR, f18], PI.RELEASED_REFS)
+if f18 in kept:
+    bad.append("6: place_flow._drop_released keeps the released snapshot")
+PI.RELEASED_REFS.clear()
+PI._RELEASED.clear()
+# 7.
+for other in ({"kind": "fixed", "ref": "C97", "xy": [-22.915, -9.7], "rot": 180.0, "hold": "transient", "why": "test"},
+              {"kind": "rot", "ref": "C97", "rot": 180.0}):
+    pl, lines = run(POSE, [NEAR, other])
+    print("7:", other.get("hold") or other["kind"], lines)
+    if pl["C97"][2] != 180.0 or not any(l.startswith("DECAP CROSSED (held") for l in lines) or PI.RELEASED_REFS:
+        bad.append("7: a %s hold wants no turn: rot %g, %r" % (other.get("hold") or other["kind"], pl["C97"][2], lines))
 
 print("\n".join(bad) if bad else "PASS")
 sys.exit(1 if bad else 0)
