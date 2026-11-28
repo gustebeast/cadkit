@@ -25,6 +25,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 
 import numpy as np
@@ -257,6 +258,130 @@ def _pin_cap(rule, parts):
 
 
 def place(parts, notes, rules, keep=()):
+    """_place_cells_whole (cells whole, the bus, two-sided), then every crossed decap turned to face its pins
+    (face_decaps)."""
+    pl, log, why = _place_cells_whole(parts, notes, rules, keep)
+    for line, ref in face_decaps(parts, rules, pl):
+        log.append(line)
+        if ref:
+            why[ref] = why.get(ref, "") + "; turned 180 to face its pins (face_decaps)"
+    return pl, log, why
+
+
+GROUND = re.compile(r"^(A|P|D|S)?GND(_.*)?$|_GND$")
+FACE_REACH = 6.0     # mm: a decap with no rule serves the nearest IC pad of its supply net this close
+HARD_HOLDS = ("mate", "mechanical", "user", "physical")
+
+
+def face_decaps(parts, rules, pl):
+    """A two-pad supply / ground part beside the pin it serves is turned 180 when its ground pad,
+    not its supply pad, is the one nearer the supply pin. Returns
+    [(log line, ref turned or None)]; pl is changed in place.
+
+    ⚠ A DECAP SEATED CROSSED IS AN OPEN, NOT A STYLE POINT (brain_board fold15, 2026-11-27).
+    C129 (U1.127's 100 nF) sat at rot 0 with its +3V3D pad under U1.126 (GND) and its GND pad
+    under U1.127 (+3V3D): the two links crossed and GND U1.126-C129.2 came back open on both
+    seeds; C97 (VIN_BRAIN, a snapshot at rot 180) pointed pad 1 away from U16.8 and VIN_BRAIN
+    C97.1 went open the same way. place_init turns free parts by their nets' centroids, and a
+    wide net (GND, +3V3D) has none, so a cap's two turns tie and it keeps the first. A hand
+    hold (fixed C129 rot 180) then crowded U1 out of compute (po25 NO ROOM). The turn is
+    about the part's own centre, so a two-pad courtyard symmetric about it is unchanged: no new
+    overlap. Group members (a designed cell) and hard holds are never turned -- a held crossed
+    decap is said by name, for the hold to be fixed.
+
+    The served pin is the rule's own (near / decap target or pin, on the supply net), else the
+    nearest pad of the supply net on a part of 3+ pads within FACE_REACH; the ground pin is that
+    part's ground pad nearest the served pin."""
+    out = []
+    P = pi.Placed(parts, pl)
+    held = {}
+    for r in rules:
+        if r.get("kind") in ("fixed", "pin", "panel", "rot") and r.get("ref"):
+            held[r["ref"]] = r.get("hold") or r["kind"]
+    members = {m for r in rules if r.get("kind") == "group" for m in r.get("members", {})}
+    want = {}
+    for r in rules:
+        if r.get("kind") in ("near", "decap"):
+            c = r.get("cap") or r.get("ref")
+            t = r.get("pin") or r.get("target")
+            if c and isinstance(t, str) and "." in t:
+                want.setdefault(c, []).append(t)
+    for ref in sorted(pl):
+        p = parts.get(ref)
+        if not p or len(p["pads"]) != 2 or ref in members or re.sub(r"\d+$", "", ref) != "C":
+            continue                      # capacitors only: a resistor to ground has no "supply pin"
+        nets = [q["net"] for q in p["pads"]]
+        g = [i for i, n in enumerate(nets) if n and GROUND.search(n)]
+        if len(g) != 1 or not nets[1 - g[0]]:
+            continue
+        gi, si = g[0], 1 - g[0]
+        S, G = nets[si], nets[gi]
+        here = np.asarray(pl[ref][:2], float)
+        spin = None
+        for t in want.get(ref, ()):
+            a, num = t.split(".", 1)
+            if a in pl and a in parts and any(q["num"] == num and q["net"] == S for q in parts[a]["pads"]):
+                spin = (a, num)
+                break
+        if spin is None:
+            best = None
+            for a in pl:
+                if a == ref or a not in parts or len(parts[a]["pads"]) < 3:
+                    continue
+                if np.hypot(*(np.asarray(pl[a][:2], float) - here)) > 40:
+                    continue
+                for q in parts[a]["pads"]:
+                    if q["net"] == S:
+                        d = float(np.hypot(*(P.pad(a, q["num"]) - here)))
+                        if d <= FACE_REACH and (best is None or d < best[0]):
+                            best = (d, a, q["num"])
+            if best is None:
+                continue
+            spin = best[1:]
+        a, num = spin
+        sp = P.pad(a, num)
+        gp = [P.pad(a, q["num"]) for q in parts[a]["pads"] if q["net"] == G]
+        if not gp:
+            continue
+        gpin = min(gp, key=lambda v: float(np.hypot(*(v - sp))))
+        cs, cg = P.pad(ref, p["pads"][si]["num"]), P.pad(ref, p["pads"][gi]["num"])
+        # CROSSED = the two links (supply pad -> supply pin, ground pad -> ground pin) cross each
+        # other (C129 / U1.126-127: the pads are 1.90 / 1.88 from U1.127, a tie, but the links
+        # cross), or the supply pad is plainly the far one from the supply pin -- that link has to
+        # route round the cap, the ground pad drops to the plane anywhere (C97 / U16.8: 4.24 / 3.68;
+        # the ground pin across the cap's axis ties a two-link sum, 7.50 / 7.56). A 180 turn swaps
+        # the pads; it is taken when it uncrosses the links without taking the supply pad further, or
+        # when it brings the supply pad plainly nearer (the ground pin is only the nearest of several).
+        now, swap = float(np.hypot(*(cs - sp))), float(np.hypot(*(cg - sp)))
+        uncross = _segs_cross(cs, sp, cg, gpin) and not _segs_cross(cg, sp, cs, gpin) and swap <= now + 0.05
+        if not (uncross or swap < now - 0.05):
+            continue
+        cy = np.asarray(p["crtyd"] or [[0, 0]], float)
+        sym = np.allclose(cy.min(axis=0), -cy.max(axis=0), atol=0.02)
+        if ref in held and held[ref] in HARD_HOLDS:
+            out.append(("DECAP CROSSED (held %s): %s at rot %g faces %s.%s (%s) the wrong way -- turn the "
+                        "hold 180" % (held[ref], ref, pl[ref][2], a, num, S), None))
+            continue
+        if not sym:
+            out.append(("DECAP CROSSED: %s at rot %g faces %s.%s the wrong way, and its courtyard is not "
+                        "symmetric -- not turned" % (ref, pl[ref][2], a, num), None))
+            continue
+        old = pl[ref][2]
+        pl[ref] = [pl[ref][0], pl[ref][1], (old + 180.0) % 360.0] + list(pl[ref][3:])
+        P = pi.Placed(parts, pl)
+        out.append(("DECAP FACED: %s %g -> %g (its %s pad %.2f -> %.2f mm from %s.%s; %s pad toward %s.%s's %s pin)"
+                    % (ref, old, pl[ref][2], S, now, swap, a, num, G, a, num, G), ref))
+    return out
+
+
+def _segs_cross(a, b, c, d):
+    """Do segments ab and cd cross (proper intersection)?"""
+    def o(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    return (o(a, b, c) * o(a, b, d) < 0) and (o(c, d, a) * o(c, d, b) < 0)
+
+
+def _place_cells_whole(parts, notes, rules, keep=()):
     """Free-anchor `group` cells are placed whole: each becomes one composite part (its
     anchor's ref) for every stage, its members expanded from the anchor's pose at the end.
 
