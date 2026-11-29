@@ -21,7 +21,7 @@ and 3 GB at night. Record a build peak once with
 
 CMD and every process it starts run inside one Windows job object that
   * caps their total COMMITTED memory at --cap GB (default: 2x the largest commit peak
-    recorded for KIND, at least 12 GB). Past the cap an allocation fails inside that job
+    recorded for CMD's stage under ANY name, else for KIND, at least 12 GB). Past the cap an allocation fails inside that job
     (MemoryError) -- the job dies, the rest of the machine does not page itself to a crawl;
   * is killed as a whole when memgate exits (TaskStop, Ctrl+C), so no orphan python is left.
 
@@ -265,8 +265,21 @@ def why_waiting(kind, stage, need, margin, free, need_fixed):
                 "; ".join(top_ram()) or "?"))
 
 
-def cap_for(kind):
-    h = [r["peak_commit_gb"] for r in history(kind)][-8:]
+def cap_for(kind, stage=None):
+    """The commit cap: 2x the largest commit peak recorded for STAGE (what CMD runs) under ANY
+    --name, else for KIND, at least MIN_CAP_GB.
+
+    ⚠ WHY BY STAGE, NOT NAME (brain_board fold19, 2026-11-29): A/B arms run one script under
+    names of their own (fold19_off_s1 / fold19_on_s1). Keyed on the name, an arm relaunched
+    under its old name got 2x its first run's peak (off: 24.0 and 19.1 GB) and a fresh arm the
+    12 GB floor (on: both seeds HIT it) -- place_cells' R70_270 candidate died of MemoryError
+    on both on arms and never ran on the off arms' side of the A/B. Paired arms share a stage,
+    so they now share a cap."""
+    h = []
+    if stage:
+        h = [r["peak_commit_gb"] for r in _load("peaks.json", [])
+             if r.get("stage", stage_of(r.get("cmd", ""))) == stage][-16:]
+    h = h or [r["peak_commit_gb"] for r in history(kind)][-8:]
     return max(MIN_CAP_GB, round(2 * max(h), 1) if h else 0.0)
 
 
@@ -335,6 +348,7 @@ def run(kind, need, cap, margin, max_jobs, cmd, need_fixed=False):
     if need is None:
         need = need_for(kind, stage)
     admit(kind, need, margin, max_jobs, stage, need_fixed)
+    print("memgate: %s commit cap %.1f GB (stage %s)" % (kind, cap, stage or "?"), flush=True)
     job = make_job(cap)
     # memgate joins the job first so everything CMD spawns inherits it; closing memgate
     # (normally or killed) closes the last handle and KILL_ON_JOB_CLOSE ends the tree
@@ -412,7 +426,7 @@ if __name__ == "__main__":
     margin_fixed = "--margin" in o
     sys.exit(run(kind,
                  float(o["--need"]) if "--need" in o else None,
-                 float(o["--cap"]) if "--cap" in o else cap_for(kind),
+                 float(o["--cap"]) if "--cap" in o else cap_for(kind, stage_of(cmd)),
                  float(o["--margin"]) if margin_fixed else default_margin(),
                  int(o["--max"]) if "--max" in o else None,
                  cmd, need_fixed="--need" in o))
