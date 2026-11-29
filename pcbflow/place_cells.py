@@ -62,7 +62,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import place_init as pin  # noqa: E402
 import place_intent as pi  # noqa: E402
-from place_refine import _better, _key, _layout, _stem  # noqa: E402
+from place_refine import KICAD_PY, _better, _key, _layout, _stem  # noqa: E402
 import subprocess  # noqa: E402
 
 
@@ -193,7 +193,6 @@ def _forbid_list(stem, rules, pl, parts_path):
     return out
 
 
-KICAD_PY = os.environ.get("KICAD_PYTHON", "C:/Program Files/KiCad/10.0/bin/python.exe")
 POUR_REPORT = ".power_gate.cells.txt"
 
 

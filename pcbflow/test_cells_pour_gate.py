@@ -25,6 +25,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import place_cells as pc  # noqa: E402
+pc._KICAD_PY_REAL = pc.KICAD_PY
 
 sys.stdout.reconfigure(encoding="utf-8")
 bad = []
@@ -73,7 +74,7 @@ if not ("_pour_eligible(" in body and body.index("_pour_eligible(") < body.index
     bad.append("3: cells() does not judge pours before the full-route confirm")
 # 4.
 if len(sys.argv) > 1:
-    pc.KICAD_PY = os.environ.get("KICAD_PYTHON", "C:/Program Files/KiCad/10.0/bin/python.exe")
+    pc.KICAD_PY = pc._KICAD_PY_REAL
     d = sys.argv[1]
     p0 = pc._pour_fails(os.path.join(d, "parent", "output_board"))
     p1 = pc._pour_fails(os.path.join(d, "R70_270", "output_board"))
