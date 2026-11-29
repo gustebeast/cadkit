@@ -12,6 +12,17 @@ redone, so an intent that moves parts is refused where its declared copper names
 not move with it ("copper for X names P, but no track end lands on that pad") -- trial pours on a
 run of the same placement intent.
 
+Before the pours, place_flow's own pre-placement stops are run on the new intent -- holds
+without a reason (check_holds), held parts that overlap (hold_overlaps), declared copper on an
+unheld part (unheld_copper) and held parts a region owns that no in_region binds (region_leaks,
+a stop whenever PCBFLOW_REGION_LEAK_STOP=1, as every launch script sets) -- each said as a
+PREPLACE line. The pours and layout still run; the exit code is 3 when layout passed but a
+PREPLACE stop would refuse the launch.
+
+  ⚠ WHY (brain_board p28c, 2026-11-29): pourtry and pregate passed, both seeds launched and both
+  stopped in seconds at REGION LEAK pd -- the new R70 hold sat in pd with no in_region binding.
+  These checks are seconds; the launch is what they exist to protect.
+
 Environment as for place_flow: PCBFLOW_FOOTPRINT_DIRS, PCBFLOW_PROJECT (and PYTHONPATH for a
 headless pcbnew, if the project uses one). Two-sided boards (back_refs) are refused.
 """
@@ -22,6 +33,18 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def preplace(pi, rules, parts, values):
+    """[line] for every pre-placement stop place_flow would make on RULES (same functions)."""
+    out = []
+    _hc, hbad = pi.check_holds(rules)
+    out += ["hold without a reason: " + l for l in hbad]
+    out += ["held parts overlap: " + l for l in pi.hold_overlaps(rules, parts, values)]
+    out += ["declared copper on an unheld part: " + l for l in pi.unheld_copper(rules)]
+    out += ["REGION LEAK %s: held, owned by the netlist, no in_region binds them -- bind them, or list "
+            "them in the region's `free`: %s" % (g, " ".join(refs)) for g, refs in pi.region_leaks(parts, rules)]
+    return out
 
 
 def main(src, intent, out):
@@ -51,6 +74,9 @@ def main(src, intent, out):
     if kb:
         raise SystemExit("pourtry: kelvin ties off their land:\n  " + "\n  ".join(kb))
     rules, _ap = pi.auto_pour(rules, parts, notes)
+    stops = preplace(pi, rules, parts, pi.read_values(stem + ".net"))
+    for l in stops:
+        print("PREPLACE " + l)
     for w in PF._raise_widths(notes, parts, pl, False):
         print("WIDTH", w)
     for p in PF._pours(notes, parts, pl, rules, list(notes.get("zones", []) or [])):
@@ -61,7 +87,10 @@ def main(src, intent, out):
                        encoding="utf-8", errors="replace")
     print("\n".join(l for l in (r.stdout + r.stderr).splitlines() if "duplicate image handler" not in l))
     print("pourtry: layout rc %d -> %s.kicad_pcb" % (r.returncode, stem))
-    return r.returncode
+    if stops:
+        print("pourtry: %d PREPLACE stop(s) -- the flow would refuse this intent before placement"
+              % len(stops))
+    return r.returncode or (3 if stops else 0)
 
 
 if __name__ == "__main__":
