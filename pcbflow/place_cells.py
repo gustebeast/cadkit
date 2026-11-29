@@ -52,6 +52,7 @@ import _nowindow  # noqa: F401  (no console windows on Windows: _nowindow.py)
 import argparse
 import json
 import os
+import copy
 import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -118,12 +119,23 @@ def _plan_better(a, b):
     return a["overflow"] <= b["overflow"] - max(0.5, PLAN_MARGIN * b["overflow"])
 
 
-def _write(d, src, stem, pl):
-    """A board directory d holding src's netlist and notes with placements pl."""
+def _write(d, src, stem, pl, parts, rules):
+    """A board directory d holding src's netlist and notes with placements pl -- and the pours
+    re-drawn at pl's pins (place_flow._pours, as the flow draws them after place_cells).
+    ⚠ A TURN JUDGED ON ITS PARENT'S POURS IS NOT JUDGED (brain_board fold21_s2, 2026-11-29): src
+    carries the parent's pour polygons, so R70_180 was scored and pour-gated with PA_VBUS and
+    PA_VCC still drawn for R70 at 0 -- clean -- was kept, and layout then refused the flow's
+    own board (PA_VBUS FL1.4-R70.1 cut by PA_VCC, PA_VCC Q4.5-R70.2 cut by R70.1) after 3 h."""
     os.makedirs(d, exist_ok=True)
     base = os.path.basename(stem)
     shutil.copy(stem + ".net", os.path.join(d, base + ".net"))
-    notes = dict(src, placements=pl)
+    notes = copy.deepcopy(dict(src, placements=pl))
+    if any(r["kind"] == "pour" for r in rules):
+        import place_flow
+        # the parent's band escape stubs are drawn at the parent's pins: dropped, re-drawn here
+        esc = [e_["pts"] for e_ in notes.pop("band_escapes", ())]
+        notes["tracks"] = [t_ for t_ in notes.get("tracks", ()) if t_[3] not in esc]
+        place_flow._pours(notes, parts, pl, rules, list(notes.get("zones", []) or []))
     json.dump(notes, open(os.path.join(d, base + ".board.json"), "w"), indent=0)
     return os.path.join(d, base)
 
@@ -312,7 +324,7 @@ def cells(d, intent, parts_path=None, jobs=4, soft=False, log=print):
         json.dump(pl, open(stem + ".cells.json", "w"), indent=0)      # unchanged, for a pipeline
         return pl, rec
     # 1. the parent, routed in full
-    pstem = _write(os.path.join(work, "parent"), src, stem, pl)
+    pstem = _write(os.path.join(work, "parent"), src, stem, pl, parts, rules)
     if not (os.path.exists(pstem + ".route.pkl") and os.path.exists(pstem + ".score.json")):
         ok, msg = _layout(pstem)
         if not ok:
@@ -351,7 +363,7 @@ def cells(d, intent, parts_path=None, jobs=4, soft=False, log=print):
 
         def run(c):
             tag, q = c
-            cs = _write(os.path.join(work, tag), src, stem, q)
+            cs = _write(os.path.join(work, tag), src, stem, q, parts, rules)
             ok, msg = _layout(cs)
             if not ok:
                 return tag, q, {"error": "layout: " + msg[-300:]}
@@ -390,7 +402,7 @@ def cells(d, intent, parts_path=None, jobs=4, soft=False, log=print):
 
         def run2(c):
             tag, q, unit = c
-            cs = _write(os.path.join(work, tag), src, stem, q)
+            cs = _write(os.path.join(work, tag), src, stem, q, parts, rules)
             ok, msg = _layout(cs)
             if not ok:
                 return tag, q, {"error": "layout: " + msg[-300:]}, unit
