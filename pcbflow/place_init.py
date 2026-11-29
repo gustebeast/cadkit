@@ -376,7 +376,21 @@ def face_decaps(parts, rules, pl):
                         "symmetric -- not turned" % (ref, pl[ref][2], a, num), None))
             continue
         old = pl[ref][2]
-        pl[ref] = [pl[ref][0], pl[ref][1], (old + 180.0) % 360.0] + list(pl[ref][3:])
+        turned = dict(pl)
+        turned[ref] = [pl[ref][0], pl[ref][1], (old + 180.0) % 360.0] + list(pl[ref][3:])
+        # ⚠ A TURN MUST NOT PUT A PAD ON A DECLARED POUR LEG (brain_board fold18 relaunch,
+        # 2026-11-28): C118 turned to face its pins, which was right for the cap, and put C118.2
+        # (GND) on V5_PRE's straight F.Cu leg U42.1-U15.1 -- layout's pour gate (POUR CUT) then
+        # stopped both seeds after 57 min of placement. A turn that brings one of the cap's pads
+        # into a pour of another net, which the unturned cap kept clear, is refused and said
+        # by name: the leg (or the cap's seat) is the author's to move.
+        hit = _pour_leg_hits(parts, rules, pl, turned, ref)
+        if hit:
+            out.append(("DECAP CROSSED (pour leg): %s at rot %g faces %s.%s (%s) the wrong way, but the turn "
+                        "puts %s -- not turned; route the leg round the cap or move the cap"
+                        % (ref, pl[ref][2], a, num, S, "; ".join(hit)), None))
+            continue
+        pl[ref] = turned[ref]
         P = pi.Placed(parts, pl)
         out.append(("DECAP FACED: %s %g -> %g (its %s pad %.2f -> %.2f mm from %s.%s; %s pad toward %s.%s's %s pin)"
                     % (ref, old, pl[ref][2], S, now, swap, a, num, G, a, num, G), ref))
@@ -386,6 +400,30 @@ def face_decaps(parts, rules, pl):
             _RELEASED.append(line)
             if ref not in RELEASED_REFS:
                 RELEASED_REFS.append(ref)
+    return out
+
+
+def _pour_leg_hits(parts, rules, before, after, ref):
+    """The declared pour legs (`pour` rules with 2+ pins `along`) that one of ref's pads lands
+    in under the placements `after` but not under `before`:
+    ["C118.2 (GND) in V5_PRE's F.Cu leg U42.1-C118.1-U15.1", ...]. The outline and the foreign
+    pads are pour_poly / pour_foreign's, as place_flow's POUR lines and layout's gate read them."""
+    out = []
+    Pb, Pa = pi.Placed(parts, before), pi.Placed(parts, after)
+    for r in rules:
+        al = r.get("along") or ()
+        if r.get("kind") != "pour" or len(al) < 2 or r.get("region"):
+            continue
+        if any(x.split(".", 1)[0] not in after for x in al):
+            continue
+        pb, pa = pi.pour_poly(r, Pb, {}), pi.pour_poly(r, Pa, {})
+        if pa is None:
+            continue
+        was = set(pi.pour_foreign(r, Pb, pb, refs={ref})) if pb is not None else set()
+        for x in pi.pour_foreign(r, Pa, pa, refs={ref}):
+            if x not in was:
+                net = next((q["net"] for q in parts[ref]["pads"] if q["num"] == x.split(".", 1)[1]), "?")
+                out.append("%s (%s) in %s's %s leg %s" % (x, net, r["net"], r["layer"], "-".join(al)))
     return out
 
 

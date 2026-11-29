@@ -15,6 +15,10 @@ parts.json) at fold16's poses.
    (a SNAPSHOT RELEASED line, RELEASED_REFS names it, and place_flow._drop_released drops its
    rule), so the BROKEN gate does not grade it against the rot it left (fold18 stopped there).
 7. C97 held by any other class ("transient"), or by a rot rule: not turned, DECAP CROSSED.
+8. fold18 relaunch's C118 shape: C97's turn (case 3) would put C97.2 (GND) on a declared PWR
+   pour leg (0.6 mm, running down x -22.435 between R900's pads) that the unturned cap kept its
+   GND pad off: not turned, a DECAP CROSSED (pour leg) line naming C97.2 and the leg. The same
+   leg on GND (C97.2 is then its own net) does not stop the turn.
 Exit 0 = PASS.
 """
 import copy
@@ -104,6 +108,26 @@ for other in ({"kind": "fixed", "ref": "C97", "xy": [-22.915, -9.7], "rot": 180.
     print("7:", other.get("hold") or other["kind"], lines)
     if pl["C97"][2] != 180.0 or not any(l.startswith("DECAP CROSSED (held") for l in lines) or PI.RELEASED_REFS:
         bad.append("7: a %s hold wants no turn: rot %g, %r" % (other.get("hold") or other["kind"], pl["C97"][2], lines))
+
+# 8.
+parts8 = dict(PARTS, R900={"pads": [{"num": "1", "net": "PWR", "xy": [0.0, -5.0], "size": [0.5, 0.5], "rot": 0.0, "tht": False},
+                                    {"num": "2", "net": "PWR", "xy": [0.0, 5.0], "size": [0.5, 0.5], "rot": 0.0, "tht": False}],
+                           "crtyd": [[0.5, 5.5], [0.5, -5.5], [-0.5, -5.5], [-0.5, 5.5]], "fab": [-0.3, 0.3, -5.3, 5.3]})
+pose8 = dict(POSE, R900=[-22.435, -10.0, 0.0])
+for net, want_turn in (("PWR", False), ("GND", True)):
+    leg = {"kind": "pour", "net": net, "layer": "F.Cu", "along": ["R900.1", "R900.2"], "width_mm": 0.6}
+    if net == "GND":
+        parts8["R900"] = dict(parts8["R900"], pads=[dict(q, net="GND") for q in parts8["R900"]["pads"]])
+    pl = copy.deepcopy(pose8)
+    lines = [l for l, _ in PI.face_decaps(parts8, [NEAR, snap, leg], pl)]
+    print("8:", net, lines)
+    PI.RELEASED_REFS.clear()
+    PI._RELEASED.clear()
+    if want_turn and pl["C97"][2] != 0.0:
+        bad.append("8: a GND leg (C97.2's own net) stopped the turn: rot %g" % pl["C97"][2])
+    if not want_turn and (pl["C97"][2] != 180.0 or not any(
+            l.startswith("DECAP CROSSED (pour leg): C97") and "puts C97.2 (GND) in PWR's F.Cu leg R900.1-R900.2 -- not turned" in l for l in lines)):
+        bad.append("8: the turn onto PWR's leg wants refusing: rot %g, %r" % (pl["C97"][2], lines))
 
 print("\n".join(bad) if bad else "PASS")
 sys.exit(1 if bad else 0)
