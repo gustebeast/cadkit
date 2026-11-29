@@ -30,6 +30,12 @@ best route and only reports the breach, for an author who wants that trade. (Opt
 PHY: the only turn that routed 0 open put the buck's switch node 9.2 mm from the PHY
 crystal, zone 10.)
 
+A POWER POUR IS HARD TOO (lead 2026-11-28). Each eligible turn's laid-out (unrouted) board is
+put through the power gate (power_gate.run under KiCad's python, report .power_gate.cells.txt):
+a turn that FAILs a power path its parent does not is not eligible (POUR: ...). The route never
+measures a declared pour's width; brain_board's R70 Kelvin cell turned to 270 on route score and
+PA_VCC fell to 0.21 mm of 1.00 after the route.
+
 Bounded: at most 3 candidates + 3 repairs + 1 confirm per cell. Writes <dir>/cells/<anchor>_<rot>/,
 <dir>/cells/cells.json (every candidate's score) and <dir>/<stem>.cells.json (the
 placements kept).
@@ -185,6 +191,64 @@ def _forbid_list(stem, rules, pl, parts_path):
             oth = det.split(" from ")[-1].split(",")[0].strip() if " from " in det else None
             out.append((subj, oth, r))
     return out
+
+
+KICAD_PY = os.environ.get("KICAD_PYTHON", "C:/Program Files/KiCad/10.0/bin/python.exe")
+POUR_REPORT = ".power_gate.cells.txt"
+
+
+def _pour_fails(stem):
+    """{path name: (width, need)} for every power path the gate FAILs on <stem>.kicad_pcb as laid
+    out (unrouted: declared pours and frozen copper only; a path with no copper yet is OPEN, not a
+    FAIL), or None when the gate could not run. power_gate needs pcbnew, so it runs under KiCad's
+    python; its verdict JSON is stamped with the board's hash and reused when the board is the same."""
+    import power_gate
+    jp = power_gate.json_path(stem, POUR_REPORT)
+    d = None
+    if os.path.exists(jp):
+        try:
+            d = json.load(open(jp, encoding="utf-8"))
+            if d.get("board_sha1") != power_gate.board_hash(stem):
+                d = None
+        except ValueError:
+            d = None
+    if d is None:
+        subprocess.run([KICAD_PY, "-c",
+                        "import sys, os; sys.path.insert(0, %r)\n"
+                        "try:\n    import wx; wx.DisableAsserts()\nexcept ImportError:\n    pass\n"
+                        "import power_gate; power_gate.run(%r, %r, quiet=True); sys.stdout.flush(); os._exit(0)"
+                        % (HERE, stem, POUR_REPORT)], capture_output=True, text=True)
+        try:
+            d = json.load(open(jp, encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+    return {p["name"]: (p.get("width"), p.get("need")) for p in d.get("paths", []) if p.get("verdict") == "FAIL"}
+
+
+def _pour_eligible(a, good, pf0, fails_of, rec, log):
+    """The turns of cell `a` (good: [(tag, placements, score)]) whose laid-out board FAILs no
+    power path that the parent's (pf0, from _pour_fails) does not. fails_of(tag) -> that turn's
+    _pour_fails. A turn the gate cannot judge is not eligible; with no parent verdict the turns
+    are kept and that is said loudly."""
+    if pf0 is None:
+        log("place_cells: ⚠ POUR GATE DID NOT RUN on the parent -- %s's turns not judged on their pours" % a)
+        return good
+    kept = []
+    for tag, q, s in good:
+        pf = fails_of(tag)
+        if pf is None:
+            log("place_cells: ⚠ POUR GATE DID NOT RUN on %s -- not eligible" % tag)
+            rec.append({"cell": a, "cand": tag, "ineligible": "pour gate did not run"})
+            continue
+        new_ = sorted(set(pf) - set(pf0))
+        s["pour_fails"] = new_
+        if new_:
+            log("place_cells: POUR: %s FAILs %s (parent does not) -- not eligible"
+                % (tag, "; ".join("%s %.2f of %.2f mm" % (n, pf[n][0] or 0.0, pf[n][1] or 0.0) for n in new_)))
+            rec.append({"cell": a, "cand": tag, "ineligible": "pour", "fails": new_})
+            continue
+        kept.append((tag, q, s))
+    return kept
 
 
 def _repair(stem, parts, notes, rules, pl, turning, cellmap, fixed, parts_path):
@@ -346,6 +410,16 @@ def cells(d, intent, parts_path=None, jobs=4, soft=False, log=print):
                 s["forbid"] = _forbid_breaks(stem, rules, q, parts_path)
                 keep.append((tag, q, s))
         good = keep
+        # 3b. A TURN MUST NOT BREAK A POWER POUR (lead 2026-11-28). The route score never sees
+        # the declared pours' width: brain_board fold17_s1 / fold19_off_s1 kept R70's Kelvin cell
+        # at 270 on route score (open 45 < the parent's), which set NT11/NT12 and R72 between
+        # R70.2 and Q4.5 -- PA_VCC 0.66 / 0.21 mm of 1.00 after the route; at 0 it passed on
+        # every board (2.32, 2.08, 1.65). The gate on the laid-out, unrouted turn already read
+        # it: 270 FAIL PA_VCC 0.34, 90 FAIL PA_VBUS 0.34, the parent neither. A turn that FAILs
+        # a power path its parent does not is not eligible, as a forbid zone is.
+        if good and not BY_PLAN:
+            good = _pour_eligible(a, good, _pour_fails(pstem),
+                                  lambda tag: _pour_fails(os.path.join(work, tag, os.path.basename(stem))), rec, log)
         # 4. confirm by a full route -- the TOP TWO by the re-score, the better full route kept
         # ⚠ ONE RE-SCORE IS ONE SAMPLE (optical, 2026-11-11): U7_90 re-scored 2.34 mm uncoupled,
         # best of the four, and full-routed at 5.52; opt6 had kept U7_0 (re-score 6.35, full
