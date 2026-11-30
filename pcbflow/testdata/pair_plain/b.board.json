@@ -19,6 +19,16 @@
  "diff_pairs": [
   {
    "nets": [
+    "KEL_P",
+    "KEL_N"
+   ],
+   "chain": [
+    "U3",
+    "R1"
+   ]
+  },
+  {
+   "nets": [
     "HUB_DP",
     "HUB_DM"
    ],

@@ -1,17 +1,21 @@
-"""A declared pair is never routed: its copper stays, an open one is named "to lay by hand".
+"""A declared pair is routed as two plain partnered nets, and the report names it.
 
-    py -3.12 test_router_pair_static.py
+    py -3.12 test_router_pair_plain.py
 
-Pairs are laid by hand and judged by verify.py; the router keeps them static (model.pair_groups,
-negotiate.Router.build_nets). On the committed fixture (testdata/pair_static, make.py):
-USB_DP / USB_DM, a two-net same_layer match group, each two lands not joined; HUB_DP / HUB_DM,
-a diff_pairs entry, laid whole as a wall across the board; SIG, an ordinary net with a land
-either side of that wall. The notes carry keys the router no longer reads (run_layers, fallback).
-1. Neither pair's nets are nets of the router; the open one is reported as its own category
-   (pairs_open, pairs_note), not failed, and run() fails nothing.
-2. SIG routes, and keeps a track's clearance from the HUB pair's copper.
-3. ownroute's summary line names the pair apart: 0 net(s) left open, 1 pair(s) to lay by hand.
-4. The written board holds every pair segment it had and no new copper on a pair net.
+The router lays no pair coupled: a pair (model.pair_groups) takes the path of a two-net match
+group without same_layer -- partner order and band, nothing else -- and verify.py judges its
+skew and coupling. On the committed fixture (testdata/pair_plain, make.py): USB_DP / USB_DM, a
+two-net same_layer match group, and KEL_P / KEL_N, a diff_pairs entry with no match group, each
+two lands not joined; HUB_DP / HUB_DM, a diff_pairs entry already laid whole as a wall across
+the board; SIG, an ordinary net with a land either side of that wall. The notes carry keys the
+router no longer reads (run_layers, fallback).
+1. USB and KEL are nets of the router, partnered, with no same_layer / run_layers rule; HUB,
+   already joined, is not; the log and pairs_note name the pairs routed.
+2. Everything routes: nothing failed, every pair net joined, and the exact clearance check
+   (geomcheck) finds no shortfall.
+3. ownroute's summary line names the pairs after the open count.
+4. The written board holds HUB's segments unchanged and new copper on USB, KEL and SIG.
+5. A pair that cannot be joined is a failed net like any other (counted in rescore.n_open).
 Exit 0 = PASS.
 """
 import contextlib
@@ -23,16 +27,16 @@ import sys
 import tempfile
 import time
 
-import numpy as np
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from router.model import Model, pair_groups  # noqa: E402
 from router.negotiate import Router  # noqa: E402
+from router import geomcheck, rescore  # noqa: E402
 import ownroute  # noqa: E402
 
-FX = os.path.join(HERE, "testdata", "pair_static")
-PAIRS = ("USB_DP", "USB_DM", "HUB_DP", "HUB_DM")
+FX = os.path.join(HERE, "testdata", "pair_plain")
+ROUTED = ("KEL_N", "KEL_P", "SIG", "USB_DM", "USB_DP")
+NOTE = "2 pair(s) routed as plain nets, verify.py judges skew and coupling: USB, KEL_P/KEL_N"
 
 
 def segs(txt, net):
@@ -42,63 +46,70 @@ def segs(txt, net):
 
 def main():
     bad = []
-    tmp = tempfile.mkdtemp(prefix="pair_static_")
+    tmp = tempfile.mkdtemp(prefix="pair_plain_")
     for ext in (".kicad_pcb", ".kicad_pro", ".board.json"):
         shutil.copyfile(os.path.join(FX, "b" + ext), os.path.join(tmp, "b" + ext))
     stem = os.path.join(tmp, "b")
     before = open(stem + ".kicad_pcb", encoding="utf-8").read()
     m = Model(stem)
     got = pair_groups(m.notes)
-    if got != [("USB", ["USB_DP", "USB_DM"]), ("HUB_DP/HUB_DM", ["HUB_DP", "HUB_DM"])]:
+    if got != [("USB", ["USB_DP", "USB_DM"]), ("KEL_P/KEL_N", ["KEL_P", "KEL_N"]),
+               ("HUB_DP/HUB_DM", ["HUB_DP", "HUB_DM"])]:
         bad.append("pair_groups reads the notes as %s" % (got,))
     r = Router(m)
     log = []
     r.log = log.append
     nets = r.build_nets(pours=m.fills)
-    names = sorted(n.name for n in nets)
-    print("router nets: %s; pairs open: %s" % (names, r.pairs_open))
-    if names != ["SIG"]:
-        bad.append("the router's nets are %s, wanted SIG alone" % names)
-    if r.pairs_open != [("USB", ["USB_DP", "USB_DM"])]:
-        bad.append("open pairs read %s, wanted USB (both rails), and not HUB (laid whole)" % (r.pairs_open,))
-    if r.pairs_note() != "1 pair(s) to lay by hand: USB":
+    by = {n.name: n for n in nets}
+    print("router nets: %s; pairs routed plain: %s" % (sorted(by), r.pairs_plain))
+    if tuple(sorted(by)) != ROUTED:
+        bad.append("the router's nets are %s, wanted %s" % (sorted(by), list(ROUTED)))
+    if r.pairs_plain != ["USB", "KEL_P/KEL_N"] or r.pairs_note() != NOTE:
         bad.append("pairs_note says %r" % r.pairs_note())
-    if not any("1 pair(s) to lay by hand: USB" in s for s in log):
-        bad.append("the router's log does not name the open pair")
+    if not any(NOTE in s for s in log):
+        bad.append("the router's log does not name the pairs it routes")
+    for a, b in (("USB_DP", "USB_DM"), ("KEL_P", "KEL_N")):
+        if a in by and b in by:
+            if by[b].partner is not by[a] or by[a].mate is not by[b] or nets.index(by[b]) != nets.index(by[a]) + 1:
+                bad.append("%s / %s are not partnered back to back" % (a, b))
+            for x in (by[a], by[b]):
+                if x.same_layer or x.run_layers or x.layers_only:
+                    bad.append("%s carries a layer rule: a pair routes as a plain net" % x.name)
     failed = r.run(budget_s=60)
-    sig = nets[0]
-    if failed or sig.failed or not sig.paths:
-        bad.append("SIG did not route beside the pairs (failed %s)" % [n.name for n in failed])
-    # SIG against the HUB wall (F.Cu, x 10.0 and 10.4, y 2..10): centre to centre a track + clearance
-    k0 = m.route_layers.index("F.Cu")
-    need = 0.2 + m.clear
-    worst = 1e9
-    for p in sig.paths:
-        k, rc = p // (r.H * r.W), p % (r.H * r.W)
-        x, y = m.cx[rc % r.W][k == k0], m.cy[rc // r.W][k == k0]
-        for hx in (10.0, 10.4):
-            d = np.hypot(x - hx, y - np.clip(y, 2.0, 10.0))
-            worst = min(worst, float(d.min()) if d.size else 1e9)
-    print("SIG: %d path(s), nearest F.Cu approach to the HUB pair %.3f mm (needs %.3f)"
-          % (len(sig.paths), worst, need))
-    if worst < need - 1e-6:
-        bad.append("SIG runs %.3f mm from the HUB pair's copper: the pair is not an obstacle" % worst)
+    for n in nets:
+        if n.failed or not n.paths or getattr(n, "n_open", 0):
+            bad.append("%s did not route" % n.name)
+    if failed or rescore.n_open(nets):
+        bad.append("run() left %s open" % [n.name for n in failed])
+    short = geomcheck.check(m, [n for n in nets if not n.failed])
+    print("routed %d net(s); clearance shortfalls: %d" % (sum(1 for n in nets if n.paths), len(short)))
+    for s in short[:4]:
+        bad.append("clearance short by %.3f mm: %s on %s at (%.2f, %.2f), %s against %s" % tuple(s))
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         ownroute._write(stem, m, r, nets, failed, time.time())
     line = [s for s in out.getvalue().splitlines() if s.startswith("ownroute: wrote")]
     print(line[-1] if line else "(no summary line)")
-    if not line or "0 net(s) left open (0 failed, 0 in part): none; 1 pair(s) to lay by hand: USB (" not in line[-1]:
-        bad.append("the summary line does not name the open pair apart from the open nets")
+    if not line or ("0 net(s) left open (0 failed, 0 in part): none; " + NOTE + " (") not in line[-1]:
+        bad.append("the summary line does not name the pairs routed as plain nets")
     after = open(stem + ".kicad_pcb", encoding="utf-8").read()
-    for n in PAIRS:
+    for n in ("HUB_DP", "HUB_DM"):
         if segs(before, n) != segs(after, n) or not segs(before, n):
-            bad.append("%s: its copper changed (%d segment(s) before, %d after)"
+            bad.append("%s: an already-joined pair's copper changed (%d segment(s) before, %d after)"
                        % (n, len(segs(before, n)), len(segs(after, n))))
-    if not len(segs(after, "SIG")) > len(segs(before, "SIG")):
-        bad.append("SIG has no new copper on the written board")
-    if re.search(r'\(via\b[^()]*(\([^()]*\)[^()]*)*\(net "?(%s)"?\)' % "|".join(PAIRS), after):
-        bad.append("a via was written on a pair net")
+    for n in ROUTED:
+        if not len(segs(after, n)) > len(segs(before, n)):
+            bad.append("%s has no new copper on the written board" % n)
+    # 5. a pair net with no way through is failed and counted, as any net is
+    m2 = Model(os.path.join(FX, "b"))
+    r2 = Router(m2)
+    r2.log = lambda s: None
+    nets2 = r2.build_nets(pours=m2.fills)
+    usb = [n for n in nets2 if n.name == "USB_DP"]
+    for n in usb:
+        n.failed = True
+    if not usb or rescore.n_open(nets2) != 1:
+        bad.append("an open pair net is not counted as an open net (n_open %d)" % rescore.n_open(nets2))
     shutil.rmtree(tmp, ignore_errors=True)
     return bad
 
