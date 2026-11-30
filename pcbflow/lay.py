@@ -365,10 +365,53 @@ def relief(pcb, pads):
     return done
 
 
+def _two_ways(adj, v, pads):
+    """Does v reach the pads by two routes that share nothing but v and end on two different
+    pads? Unit flow with every other vertex split in two (in, out): two augmenting searches."""
+    cap = {}
+
+    def edge(a, b):
+        cap[(a, b)] = 1
+        cap.setdefault((b, a), 0)
+
+    out = {}
+    for u in range(len(adj)):
+        if u != v:
+            edge(("i", u), ("o", u))
+        for w in adj[u]:
+            if w != v:
+                edge(("o", u), ("i", w))
+        if u in pads:
+            edge(("o", u), "T")
+    for a, b in cap:
+        out.setdefault(a, []).append(b)
+    src = ("o", v)
+    for _ in range(2):
+        prev, queue = {src: None}, [src]
+        while queue and "T" not in prev:
+            a = queue.pop(0)
+            for b in out.get(a, ()):
+                if b not in prev and cap[(a, b)] > 0:
+                    prev[b] = a
+                    queue.append(b)
+        if "T" not in prev:
+            return False
+        b = "T"
+        while prev[b] is not None:
+            cap[(prev[b], b)] -= 1
+            cap[(b, prev[b])] += 1
+            b = prev[b]
+    return True
+
+
 def prune(pcb, write=False):
-    """Dead-end copper: track chains and vias that end on nothing. Returns (rows, removed, error);
-    rows are (net, tracks, mm, vias, (x, y), layer) per net. Touch is KiCad's own shape
-    collision, so two track ends joined only by their overlap count as joined."""
+    """Dead-end copper: tracks and vias that are on no route between two pads of their net.
+    Returns (rows, removed, error); rows are (net, tracks, mm, vias, (x, y), layer) per net.
+
+    Touch is KiCad's own shape collision, layer by layer. "On a route between two pads" is
+    asked of the whole net at once, not of each track's ends: a run of short segments that all
+    overlap one another has no free end to find, and a track whose end overruns a joint by a
+    tenth of a millimetre has one that means nothing."""
     pcbnew, b = _open(pcb)
     mm = pcbnew.ToMM
     cu = [l_ for l_ in b.GetEnabledLayers().CuStack()]
@@ -380,50 +423,23 @@ def prune(pcb, write=False):
         by.setdefault(t.GetNetname(), []).append(t)
     rows, dead_all = [], []
     for net, items in sorted(by.items()):
-        if not net or net in poured:
+        if not net or net in poured or len(pads.get(net, ())) < 2:
             continue
-        live, dead = list(items), []
-
-        def held(pt, layer, me, half):
-            c = pcbnew.SHAPE_CIRCLE(pt, half)
-            for pd in pads.get(net, ()):
-                if pd.IsOnLayer(layer) and pd.GetEffectiveShape(layer).Collide(c, 0):
-                    return True
-            return any(o is not me and o.IsOnLayer(layer) and o.GetEffectiveShape(layer).Collide(c, 0)
-                       for o in live)
-
-        while True:
-            gone = []
-            for t in live:
-                if t.GetClass() == "PCB_VIA":
-                    if sum(1 for l_ in cu if t.IsOnLayer(l_)
-                           and held(t.GetPosition(), l_, t, t.GetWidth(l_) // 2)) < 2:
-                        gone.append(t)
-                else:
-                    lay, half = t.GetLayer(), t.GetWidth() // 2
-                    free = [e for e in (t.GetStart(), t.GetEnd()) if not held(e, lay, t, half)]
-                    if not free:
-                        continue
-                    # a free end alone is not enough: copper may join the track along its length
-                    # (another track's end landing 0.15 mm short of this one's). Dead only when
-                    # everything that touches it does so at its one held end.
-                    root = [e for e in (t.GetStart(), t.GetEnd()) if e not in free]
-                    rc = pcbnew.SHAPE_CIRCLE(root[0], half) if root else None
-                    body = t.GetEffectiveShape(lay)
-                    side = [o for o in live if o is not t and o.IsOnLayer(lay)
-                            and o.GetEffectiveShape(lay).Collide(body, 0)
-                            and not (rc and o.GetEffectiveShape(lay).Collide(rc, 0))]
-                    side += [pd for pd in pads.get(net, ()) if pd.IsOnLayer(lay)
-                             and pd.GetEffectiveShape(lay).Collide(body, 0)
-                             and not (rc and pd.GetEffectiveShape(lay).Collide(rc, 0))]
-                    if not side:
-                        gone.append(t)
-            if not gone:
-                break
-            for g in gone:
-                live.remove(g)
-                dead.append(g)
-        if not dead or not live:        # nothing dead, or a net with no anchored copper at all: not a stub
+        nodes = list(items) + pads[net]
+        n_it = len(items)
+        on = [[l_ for l_ in cu if o.IsOnLayer(l_)] for o in nodes]
+        shp = [{l_: o.GetEffectiveShape(l_) for l_ in ls} for o, ls in zip(nodes, on)]
+        adj = [set() for _ in nodes]
+        for a in range(len(nodes)):
+            for c in range(a + 1, len(nodes)):
+                if a >= n_it and c >= n_it:
+                    continue                # two pads: not copper's business
+                if any(l_ in shp[c] and shp[a][l_].Collide(shp[c][l_], 0) for l_ in shp[a]):
+                    adj[a].add(c)
+                    adj[c].add(a)
+        padset = set(range(n_it, len(nodes)))
+        dead = [items[k] for k in range(n_it) if not _two_ways(adj, k, padset)]
+        if not dead or len(dead) == n_it:   # nothing dead, or no copper joins two pads at all: not a stub
             continue
         tr = [t for t in dead if t.GetClass() != "PCB_VIA"]
         q = dead[0].GetPosition() if dead[0].GetClass() == "PCB_VIA" else dead[0].GetStart()
