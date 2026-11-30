@@ -13,6 +13,9 @@ a net-B via at (5, 1.5), a net-B pad box at x 7..8, y 0.9..1.5 on the front.
    their nets, and runs_of reads the new run back as one polyline.
 5. copy: net A's copper replaces another board's, other nets untouched.
 6. place with --notes: the seat lands in the notes in the sheet frame (origin 100, 100, y up).
+7. prune: a stub with a via hanging off a live track is listed and taken up; two tracks joined
+   only by their overlapping ends are left, and so is a track with a free end that another
+   track joins along its side; a second pass finds nothing.
 Exit 0 = PASS.
 """
 import json
@@ -123,6 +126,62 @@ seat = L.place(one, {"R1": (130.0, 60.0, 90.0)}, notes)["R1"]
 with open(notes, encoding="utf-8") as f:
     kept = json.load(f)["placements"]["R1"]
 want(seat == [30.0, 40.0, 90.0] and kept == seat, "6 place: seat %s written to the notes" % (seat,))
+
+# 7 prune: A joins two pads; a stub with a via hangs off its middle; two B tracks meet only by overlap
+def prune_board(path):
+    b = pcbnew.BOARD()
+    nets = {n: pcbnew.NETINFO_ITEM(b, n) for n in ("A", "B")}
+    for n in nets.values():
+        b.Add(n)
+    fp = pcbnew.FOOTPRINT(b)
+    fp.SetReference("R1")
+    b.Add(fp)
+    for num, n, x, y in (("1", "A", 0, 0), ("2", "A", 10, 0), ("3", "B", 0, 5), ("4", "B", 10, 5)):
+        pd = pcbnew.PAD(fp)
+        pd.SetNumber(num)
+        pd.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pd.SetLayerSet(pcbnew.PAD.SMDMask())
+        pd.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I(F(0.5), F(0.5)))
+        pd.SetPosition(pcbnew.VECTOR2I(F(x), F(y)))
+        pd.SetNet(nets[n])
+        fp.Add(pd)
+
+    def track(n, x0, y0, x1, y1):
+        t = pcbnew.PCB_TRACK(b)
+        t.SetStart(pcbnew.VECTOR2I(F(x0), F(y0)))
+        t.SetEnd(pcbnew.VECTOR2I(F(x1), F(y1)))
+        t.SetWidth(F(0.2))
+        t.SetLayer(pcbnew.F_Cu)
+        t.SetNet(nets[n])
+        b.Add(t)
+    track("A", 0, 0, 10, 0)
+    track("A", 5, 0, 5, 2)
+    track("A", 5, 2, 6, 3)
+    v = pcbnew.PCB_VIA(b)
+    v.SetPosition(pcbnew.VECTOR2I(F(6), F(3)))
+    v.SetWidth(pcbnew.F_Cu, F(0.6))
+    v.SetDrill(F(0.3))
+    v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
+    v.SetNet(nets["A"])
+    b.Add(v)
+    track("B", 0, 5, 5, 5)
+    track("B", 5.15, 5, 7, 5)           # ends 0.15 mm apart, 0.2 mm wide: joined by overlap alone
+    track("B", 7, 5, 7.3, 5)            # overruns the joint below by 0.3 mm: a free end, but live
+    track("B", 7.15, 5.15, 10, 5.15)    # its end lands on that track's side, short of both its ends
+    track("B", 10, 5.15, 10, 5)
+    pcbnew.SaveBoard(path, b)
+
+
+three = os.path.join(tmp, "three.kicad_pcb")
+prune_board(three)
+rows, n, err = L.prune(three)
+want(err is None and n == 0 and [(r[0], r[1], r[3]) for r in rows] == [("A", 2, 1)],
+     "7 prune lists the stub and its via on A, not the overlap joint on B (%s)" % (rows,))
+rows, n, err = L.prune(three, True)
+d3 = L.read(three)
+want(err is None and n == 3 and len([s for s in d3["segs"] if s[6] == "A"]) == 1 and not d3["vias"]
+     and len([s for s in d3["segs"] if s[6] == "B"]) == 5, "7 prune --apply takes up exactly the three")
+want(L.prune(three)[0] == [], "7 a second pass finds nothing")
 
 print("PASS" if not BAD else "FAIL: %d" % len(BAD))
 sys.stdout.flush()

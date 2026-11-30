@@ -6,6 +6,7 @@
     KiCad-python lay.py copy   <from.kicad_pcb> <to.kicad_pcb> NET[,NET]   one board's copper of these nets onto another
     KiCad-python lay.py place  <board.kicad_pcb> REF:x:y[:rot] ... [--notes <board.json>]
     KiCad-python lay.py relief <board.kicad_pcb> REF.PAD ...       thermal-relief zone connection on these pads
+    KiCad-python lay.py prune  <board.kicad_pcb> [--apply]         dead-end tracks and vias: list them, or take them up
 
 All coordinates are KiCad's, in mm. `apply` refuses a plan with conflicts unless --force.
 
@@ -30,6 +31,11 @@ read, so KiCad's DRC and the power gate still decide. It errs toward reporting.
 
 `copy` exists for one case: a tool took up or re-laid a net badly (a footprint swap that prunes
 a power net, a router loop) and the copper on the board before it was right.
+
+`prune` finds copper that ends on nothing -- what a moved part or an abandoned route leaves
+behind (KiCad's DRC only warns, and names the last segment, not the 15 mm behind it). A net
+with a pour is skipped (a track may end in its fill), and so is a net whose copper would ALL
+go. --apply refuses to save if the board then has one more open connection than before.
 
 `place` moves footprints; with --notes it writes the new seats into the notes' placements
 (sheet origin 100, 100, y up) so the next generate keeps them.
@@ -359,10 +365,89 @@ def relief(pcb, pads):
     return done
 
 
+def prune(pcb, write=False):
+    """Dead-end copper: track chains and vias that end on nothing. Returns (rows, removed, error);
+    rows are (net, tracks, mm, vias, (x, y), layer) per net. Touch is KiCad's own shape
+    collision, so two track ends joined only by their overlap count as joined."""
+    pcbnew, b = _open(pcb)
+    mm = pcbnew.ToMM
+    cu = [l_ for l_ in b.GetEnabledLayers().CuStack()]
+    poured = {z.GetNetname() for z in b.Zones()}
+    pads, by = {}, {}
+    for pd in b.GetPads():
+        pads.setdefault(pd.GetNetname(), []).append(pd)
+    for t in b.GetTracks():
+        by.setdefault(t.GetNetname(), []).append(t)
+    rows, dead_all = [], []
+    for net, items in sorted(by.items()):
+        if not net or net in poured:
+            continue
+        live, dead = list(items), []
+
+        def held(pt, layer, me, half):
+            c = pcbnew.SHAPE_CIRCLE(pt, half)
+            for pd in pads.get(net, ()):
+                if pd.IsOnLayer(layer) and pd.GetEffectiveShape(layer).Collide(c, 0):
+                    return True
+            return any(o is not me and o.IsOnLayer(layer) and o.GetEffectiveShape(layer).Collide(c, 0)
+                       for o in live)
+
+        while True:
+            gone = []
+            for t in live:
+                if t.GetClass() == "PCB_VIA":
+                    if sum(1 for l_ in cu if t.IsOnLayer(l_)
+                           and held(t.GetPosition(), l_, t, t.GetWidth(l_) // 2)) < 2:
+                        gone.append(t)
+                else:
+                    lay, half = t.GetLayer(), t.GetWidth() // 2
+                    free = [e for e in (t.GetStart(), t.GetEnd()) if not held(e, lay, t, half)]
+                    if not free:
+                        continue
+                    # a free end alone is not enough: copper may join the track along its length
+                    # (another track's end landing 0.15 mm short of this one's). Dead only when
+                    # everything that touches it does so at its one held end.
+                    root = [e for e in (t.GetStart(), t.GetEnd()) if e not in free]
+                    rc = pcbnew.SHAPE_CIRCLE(root[0], half) if root else None
+                    body = t.GetEffectiveShape(lay)
+                    side = [o for o in live if o is not t and o.IsOnLayer(lay)
+                            and o.GetEffectiveShape(lay).Collide(body, 0)
+                            and not (rc and o.GetEffectiveShape(lay).Collide(rc, 0))]
+                    side += [pd for pd in pads.get(net, ()) if pd.IsOnLayer(lay)
+                             and pd.GetEffectiveShape(lay).Collide(body, 0)
+                             and not (rc and pd.GetEffectiveShape(lay).Collide(rc, 0))]
+                    if not side:
+                        gone.append(t)
+            if not gone:
+                break
+            for g in gone:
+                live.remove(g)
+                dead.append(g)
+        if not dead or not live:        # nothing dead, or a net with no anchored copper at all: not a stub
+            continue
+        tr = [t for t in dead if t.GetClass() != "PCB_VIA"]
+        q = dead[0].GetPosition() if dead[0].GetClass() == "PCB_VIA" else dead[0].GetStart()
+        rows.append((net, len(tr), sum(mm(t.GetLength()) for t in tr), len(dead) - len(tr),
+                     (round(mm(q.x), 3), round(mm(q.y), 3)), b.GetLayerName(dead[0].GetLayer())))
+        dead_all += dead
+    if not write or not dead_all:
+        return rows, 0, None
+    b.BuildConnectivity()
+    before = b.GetConnectivity().GetUnconnectedCount(False)
+    for t in dead_all:
+        b.Remove(t)
+    b.BuildConnectivity()
+    after = b.GetConnectivity().GetUnconnectedCount(False)
+    if after > before:
+        return rows, 0, "not saved: %d open connection(s) after against %d before" % (after, before)
+    pcbnew.SaveBoard(pcb, b)
+    return rows, len(dead_all), None
+
+
 # ── command line ─────────────────────────────────────────────────────────────────────────────
 
 def main(argv):
-    if len(argv) < 3 or argv[1] not in ("show", "check", "apply", "copy", "place", "relief"):
+    if len(argv) < 3 or argv[1] not in ("show", "check", "apply", "copy", "place", "relief", "prune"):
         print(__doc__)
         return 2
     cmd, pcb = argv[1], argv[2]
@@ -414,6 +499,12 @@ def main(argv):
         for ref, seat in place(pcb, moves, notes).items():
             print("%s -> %s" % (ref, seat))
         return 0
+    if cmd == "prune":
+        rows, n, err = prune(pcb, "--apply" in argv)
+        for net, k, length, nv, at, lay in rows:
+            print("%-20s %2d track(s) %6.2f mm %d via(s)  from %s %s" % (net, k, length, nv, at, lay))
+        print(err or "%d net(s) with dead-end copper; %d item(s) taken up" % (len(rows), n))
+        return 1 if err else 0
     print("relief on: %s" % ", ".join(relief(pcb, set(rest))))
     return 0
 
