@@ -3961,6 +3961,9 @@ def _ev_m12(ctx):
     return finds, auto, residual
 
 
+ECONOMIC_MAX_EXTENDED = 80        # the fab's cheaper assembly tier: extended part TYPES per board
+
+
 def _ev_m30(ctx):
     d, why = _ev_order(ctx, "M30")
     if d is None:
@@ -3969,15 +3972,21 @@ def _ev_m30(ctx):
     ext = [r["code"] for r in d["rows"] if r.get("library") == "expand"]
     _oo = ctx.notes.get("order_options") or {}
     mask = str(_oo.get("soldermask") or _oo.get("mask") or "green").split()[0].lower()
-    tier = "standard" if back or "green" not in mask else "economic"
+    # THE CHEAPER TIER HAS A CEILING ON EXTENDED PART TYPES. Seen on the fab's order page
+    # 2026-11-30 with a 111-type board: "Economic PCBA allows max 80 extended part types",
+    # and the form would go no further until the tier was changed.
+    many = len(set(ext)) > ECONOMIC_MAX_EXTENDED
+    tier = "standard" if back or "green" not in mask or many else "economic"
+    reason = ("parts on the back: " + ", ".join(back[:6]) if back else
+              "mask " + mask if "green" not in mask else
+              "%d extended part types, over the cheaper tier's %d" % (len(set(ext)), ECONOMIC_MAX_EXTENDED)
+              if many else "all parts on top, %s mask" % mask)
     finds = []
     want = ctx.q.get("assembly_tier")
     if want and want != tier:
-        finds.append("costed at the %s tier; this board needs %s (%s)" % (
-            want, tier, "parts on the back: " + ", ".join(back[:6]) if back else "mask " + mask))
+        finds.append("costed at the %s tier; this board needs %s (%s)" % (want, tier, reason))
     auto = ("every row coded (fab_package refuses otherwise); %s tier (%s); %d extended part "
-            "line(s) at the fab's extra fee" % (tier, "parts on the back" if back else
-                                                 "all parts on top, %s mask" % mask, len(ext)))
+            "line(s) at the fab's extra fee" % (tier, reason, len(ext)))
     return finds, auto, ("on the order page: every row shows a selected part and none quantity 0, "
                          "no option carried over from the previous board, and the %s tier quoted"
                          % tier)
