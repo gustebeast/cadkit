@@ -13,6 +13,8 @@ a net-B via at (5, 1.5), a net-B pad box at x 7..8, y 0.9..1.5 on the front.
    their nets, and runs_of reads the new run back as one polyline.
 5. copy: net A's copper replaces another board's, other nets untouched.
 6. place with --notes: the seat lands in the notes in the sheet frame (origin 100, 100, y up).
+8. the frozen wall: apply and copy refuse copper that would enter another net's frozen band,
+   and lay it on another layer or on the band's own net.
 7. prune: a stub with a via hanging off a live track is listed and taken up; two tracks joined
    only by their overlapping ends are left, and so is a track with a free end that another
    track joins along its side; a second pass finds nothing.
@@ -182,6 +184,45 @@ d3 = L.read(three)
 want(err is None and n == 3 and len([s for s in d3["segs"] if s[6] == "A"]) == 1 and not d3["vias"]
      and len([s for s in d3["segs"] if s[6] == "B"]) == 5, "7 prune --apply takes up exactly the three")
 want(L.prune(three)[0] == [], "7 a second pass finds nothing")
+
+# 8 the frozen wall: a band of net B on F.Cu, x 2..8, y 8..12, in the first board
+bw = pcbnew.LoadBoard(one)
+z = pcbnew.ZONE(bw)
+z.SetLayer(pcbnew.F_Cu)
+z.SetNet(bw.FindNet("B"))
+z.SetZoneName("frozen")
+z.Outline().NewOutline()
+for x, y in ((2, 8), (8, 8), (8, 12), (2, 12)):
+    z.Outline().Append(F(x), F(y))
+bw.Add(z)
+pcbnew.SaveBoard(one, bw)
+before = len(L.read(one)["segs"])
+
+
+def refused(fn):
+    try:
+        fn()
+    except SystemExit as exc:
+        return "frozen band" in str(exc)
+    return False
+
+
+want(refused(lambda: L.apply(one, {"runs": [["F.Cu", [[0, 10], [10, 10]], "C"]]})) and len(L.read(one)["segs"]) == before,
+     "8 a run of C through the band of B is refused and the board is as it was")
+want(refused(lambda: L.apply(one, {"vias": [[5, 10, "C"]]})), "8 a via of C in the band is refused")
+want(L.apply(one, {"runs": [["B.Cu", [[0, 10], [10, 10]], "C"]]})[1] == 1, "8 the same run on the back, where there is no band, is laid")
+want(L.apply(one, {"runs": [["F.Cu", [[3, 10], [7, 10]], "B"]]})[1] == 1, "8 the band's own net may run in it")
+want(refused(lambda: L.copy_nets(one, one, {"C"})) is False, "8 copy of copper that stays out of the band goes through")
+bx = pcbnew.LoadBoard(two)
+t = pcbnew.PCB_TRACK(bx)
+t.SetStart(pcbnew.VECTOR2I(F(0), F(10)))
+t.SetEnd(pcbnew.VECTOR2I(F(10), F(10)))
+t.SetWidth(F(0.2))
+t.SetLayer(pcbnew.F_Cu)
+t.SetNet(bx.FindNet("A"))
+bx.Add(t)
+pcbnew.SaveBoard(two, bx)
+want(refused(lambda: L.copy_nets(two, one, {"A"})), "8 copy of a track that crosses the band is refused")
 
 print("PASS" if not BAD else "FAIL: %d" % len(BAD))
 sys.stdout.flush()

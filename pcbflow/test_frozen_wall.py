@@ -32,7 +32,7 @@ sys.path.insert(0, HERE)
 
 # the modules whose code runs after the route (route.post_route's chain and finish's stages)
 MODULES = ("layout.py", "route.py", "close_last.py", "eco.py", "power_vias.py",
-           "return_vias.py", "unwick.py")
+           "return_vias.py", "unwick.py", "lay.py")
 # .SetWidth( too: widening an existing track moves its edge (route.widen_necks cut +24V's band
 # on rPS_sqe1, 2026-11-22, and this scan never saw it -- a width is a write)
 WRITE = re.compile(r"PCB_TRACK\(|PCB_VIA\(|PCB_ARC\(|\.Duplicate\(\)|\.SetPosition\(|\.SetStart\(|\.SetEnd\(|\.SetWidth\(")
@@ -66,6 +66,7 @@ ALLOW = {
     ("route.py", "post_route"): "places post-route footprints, not copper",
     ("route.py", "route"): "re-lays declared frozen nets' own copper from the unrouted board",
     ("close_last.py", "_lay"): "lays the router model's path, whose search walls the bands (frozen_d)",
+    ("lay.py", "place"): "footprints, not copper",
     ("eco.py", "move"): "a scripted ECO; eco runs frozen_check on the result and refuses a cut",
     ("power_vias.py", "main"): "lays the sites plan() chose, and plan()'s ok() asks the wall",
     ("return_vias.py", "main"): "lays the sites plan() chose, and plan()'s ok() asks the wall",

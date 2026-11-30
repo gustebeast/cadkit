@@ -26,6 +26,9 @@ THE PLAN (JSON; every key optional):
     "rip_nets":  [net]                                   all copper of the net
     "clearance": 0.14, "hole_gap": 0.25                  what `check` holds copper and drills to
 
+`apply` and `copy` ask frozen_wall.py first, as every post-route copper writer does: copper
+that would enter another net's frozen band, or a keep-out, is refused whole (test_frozen_wall.py).
+
 `check` is a screen, not the judge: pads are taken as their bounding boxes and zones are not
 read, so KiCad's DRC and the power gate still decide. It errs toward reporting.
 
@@ -244,10 +247,45 @@ def _pts(pcbnew, t):
     return t.GetLayerName(), [(s.x / 1e6, s.y / 1e6), (e.x / 1e6, e.y / 1e6)]
 
 
+def _walled(pcbnew, wall, items):
+    """What of this copper a frozen band or a keep-out refuses: [text]. items are
+    ("s", net, ax, ay, bx, by, width, layer id) and ("v", net, x, y, size), in KiCad units."""
+    mm = pcbnew.ToMM
+    bad = []
+    if not wall:
+        return bad
+    for it in items:
+        if it[0] == "v":
+            if not wall.via_ok(it[2], it[3], it[1], it[4] // 2):
+                bad.append("via %s at %.3f, %.3f" % (it[1], mm(it[2]), mm(it[3])))
+        elif not wall.seg_ok((it[2], it[3]), (it[4], it[5]), it[1], it[6] // 2, it[7]):
+            bad.append("track %s (%.3f, %.3f)-(%.3f, %.3f)" % (it[1], mm(it[2]), mm(it[3]), mm(it[4]), mm(it[5])))
+    return bad
+
+
+def _refuse(what, bad):
+    raise SystemExit("lay: %s not done -- %d item(s) would enter another net's frozen band or a "
+                     "keep-out (frozen_wall.py; no --force for this):\n  %s"
+                     % (what, len(bad), "\n  ".join(bad[:12])))
+
+
 def apply(pcb, plan):
     """Take up what the plan names and lay its runs and vias. Returns (taken up, tracks laid, vias laid)."""
     pcbnew, b = _open(pcb)
+    import frozen_wall
     mm = pcbnew.FromMM
+    vsize, vdrill = plan.get("via", VIA)
+    # ⚠ THE FROZEN BANDS (lead, 2026-11-30): hand-laid copper is post-route copper like any
+    # other writer's, and a band's outline is invisible to `check` (it reads no zones). A plan
+    # that enters another net's band, or a keep-out, is refused whole -- --force does not apply.
+    wall = frozen_wall.FrozenWall(b)
+    ask = [("s", run[2], mm(a[0]), mm(a[1]), mm(c[0]), mm(c[1]),
+            mm(run[3] if len(run) > 3 else 0.2), b.GetLayerID(run[0]))
+           for run in plan.get("runs", ()) for a, c in zip(run[1], run[1][1:])]
+    ask += [("v", v[2], mm(v[0]), mm(v[1]), mm(vsize)) for v in plan.get("vias", ())]
+    bad = _walled(pcbnew, wall, ask)
+    if bad:
+        _refuse("plan", bad)
     gone = 0
     for t in list(b.GetTracks()):
         layer, pts = _pts(pcbnew, t)
@@ -268,7 +306,6 @@ def apply(pcb, plan):
             t.SetNet(net)
             b.Add(t)
             laid += 1
-    vsize, vdrill = plan.get("via", VIA)
     for v in plan.get("vias", ()):
         net = b.FindNet(v[2])
         if net is None:
@@ -303,6 +340,12 @@ def copy_nets(src, dst, nets):
     missing = sorted(n for n in nets if b.FindNet(n) is None)
     if missing:
         raise SystemExit("lay: %s has no net %s" % (dst, ", ".join(missing)))
+    import frozen_wall
+    wall = frozen_wall.FrozenWall(b)        # the other board's copper may cross a band this one has
+    bad = _walled(pcbnew, wall, [("v", it[1], it[2], it[3], it[4]) if it[0] == "v"
+                                 else ("s", it[1], it[2], it[3], it[4], it[5], it[6], it[7]) for it in items])
+    if bad:
+        _refuse("copy", bad)
     gone = 0
     for t in list(b.GetTracks()):
         if t.GetNetname() in nets:
