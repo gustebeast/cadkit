@@ -165,6 +165,17 @@ Allowed, and the rest of the loop is identical: produce any routed `.kicad_pcb`,
 regeneration — when the housing moves a connector, someone re-routes — so prefer the
 generator for any board whose geometry comes from the mechanical design.
 
+### Laying copper by plan on a routed board
+
+`pcbflow/lay.py` is the tool for copper that is stated rather than searched for: a
+differential pair's hop, a strap through a pinch in a pour, a return via, a stub to take up.
+Write a plan (JSON: runs, vias, and what to take up), `lay.py check` it against the board until
+it reports no conflict, `lay.py apply` it, let `ownroute.py --core` re-join any ordinary net the
+plan took up, then run DRC and the judges as usual. `lay.py show NET` prints a net's copper as
+ordered runs, `lay.py copy` restores a net's copper from an earlier copy of the board, and
+`lay.py place` moves footprints and keeps the notes' placements in step. The plan format is in
+the file's header.
+
 ---
 
 ## 1. The loop: one board, two programs
