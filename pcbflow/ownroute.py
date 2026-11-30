@@ -58,7 +58,6 @@ def core(stem):
     sys.path.insert(0, HERE)
     from router.model import Model
     from router.negotiate import Router
-    from router import emit
     t0 = time.time()
     m = Model(stem)
     print("ownroute: grid %d x %d x %d at %.2f mm, %d nets (%.1f s)"
@@ -130,12 +129,11 @@ def _write(stem, m, r, nets, failed, t0):
     # joins over 29 nets. Partly open nets are listed after the failed ones, with their count.
     part = [x for x in nets if not x.failed and (getattr(x, "n_open", 0) or 0)]
     names = [x.name for x in failed] + ["%s (%d)" % (x.name, x.n_open) for x in part]
-    # declared pairs are laid by hand: the open ones are named apart, never as failed nets
-    # (they are not in `nets`, so they start no close pass either)
-    by_hand = getattr(r, "pairs_note", lambda: "")()
+    # the declared pairs this run routed as plain nets, named so verify.py's verdict is looked for
+    plain = getattr(r, "pairs_note", lambda: "")()
     print("ownroute: wrote %d item(s); %d net(s) left open (%d failed, %d in part): %s%s (%.0f s)"
           % (n, len(failed) + len(part), len(failed), len(part), ", ".join(names) or "none",
-             "; " + by_hand if by_hand else "", time.time() - t0))
+             "; " + plain if plain else "", time.time() - t0))
 
 
 def post(stem):

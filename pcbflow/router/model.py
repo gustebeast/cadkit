@@ -35,9 +35,8 @@ def pair_groups(notes):
     and every notes["match"] group of exactly two nets with same_layer set. A pair named
     both ways is listed once, under its match group's name.
 
-    Pairs are laid by hand and judged by verify.py. The router never routes a pair net:
-    its pads and whatever copper it has are fixed copper like any other, and one that is
-    not joined up is reported "to lay by hand" (negotiate.Router.build_nets)."""
+    The router routes a pair as two plain partnered nets (negotiate.Router.build_nets): no
+    coupled lay, no same_layer rule. verify.py judges its skew and coupling."""
     out, seen = [], set()
     for g in notes.get("match", ()) or ():
         nets = list(g.get("nets", ()) or ())

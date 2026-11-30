@@ -6,13 +6,14 @@ One JSON line per board, keys in order of how much they matter:
   open        connections the router could not make (failed nets + open plane joins)
   pairs       faults of the two-net match groups the router routes (pair_faults)
   islands     pour pieces left unjoined
-  uncoupled   always 0: declared pairs are laid by hand, not routed (the key stays for the
-              placement tools that sort on it)
+  uncoupled   always 0: the router lays no pair coupled (the key stays for the placement
+              tools that sort on it)
   contention  the negotiation's history cost summed over the board (where nets fought)
   hot         the three most contested 2 mm squares and the parts beside them
   length_mm   routed track length, vias  routed via count, sec  wall time
   failed      the nets behind `open`, faulted  the pairs behind `pairs` (what a placement fix aims at)
-  by_hand     the declared pairs not joined up: left for hand laying, counted in nothing above
+  pairs_plain the declared pairs this route routed as plain partnered nets (verify.py judges
+              their skew and coupling)
 `key` is the tuple to sort placements by: smaller is better.
 
     --save auto            keep each board's route as <stem>.route.pkl (a parent)
@@ -136,7 +137,7 @@ def score(stem, budget_s=900.0, parent=None, save=None):
                              | {n.name for n in nets if not n.failed and (getattr(n, "n_open", 0) or 0)}),
                faulted=sorted(n.name for n in nets if n.mate is not None and n.partner is None
                               and (r.pair_faults(n) or ())),
-               by_hand=[label for label, _ in r.pairs_open])
+               pairs_plain=list(r.pairs_plain))
     if delta:
         out["delta"] = delta
     out["key"] = [out["open"], out["pairs"], out["islands"], out["uncoupled"],

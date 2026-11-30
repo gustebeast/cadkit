@@ -143,11 +143,6 @@ class Router:
         m = self.m
         L, H, W = self.L, self.H, self.W
         lid = {n: k for k, n in enumerate(m.route_layers)}
-        # a declared pair is laid by hand (model.pair_groups): its nets are never routed,
-        # and their pads and copper stay fixed copper that every other net keeps clear of
-        pairs = pair_groups(m.notes)
-        self.pair_nets = {x for _, ns in pairs for x in ns}
-        pair_open = set()
         by_net = {}
         for p in m.pads:
             if p["net"]:
@@ -182,10 +177,6 @@ class Router:
             groups = {}
             for a in range(len(items)):
                 groups.setdefault(find(a), []).append(a)
-            if name in self.pair_nets:
-                if sum(1 for g in groups.values() if any(cells[a].size for a in g)) > 1:
-                    pair_open.add(name)
-                continue
             if name in pours:
                 from .model import _in_poly
                 pl = pours[name]               # [(layer, outline pts)]
@@ -330,7 +321,19 @@ class Router:
             _keep = {_lid[L_] for L_ in _lays if L_ in _lid}
             if _nm in by and _keep:
                 by[_nm].layers_only, by[_nm].layers_hard = _keep, True
+        # a declared pair (model.pair_groups) is routed as two plain partnered nets: ordered
+        # back to back and drawn to the partner's band, with none of a same_layer group's
+        # layer rules. verify.py judges its skew and coupling.
+        pairs = pair_groups(m.notes)
+        pair_sets = {frozenset(ns) for _, ns in pairs}
+
+        def partner_up(a_, b_):
+            b_.partner = a_
+            a_.mate, b_.mate = b_, a_
+            self.nets.remove(b_)
+            self.nets.insert(self.nets.index(a_) + 1, b_)
         for g in m.notes.get('match', ()) or ():
+            same = bool(g.get("same_layer")) and frozenset(g.get('nets', ()) or ()) not in pair_sets
             names = [x for x in g.get('nets', ()) if x in by]
             for x in names:
                 by[x].group = g
@@ -345,7 +348,7 @@ class Router:
             # bridged J1's B-side DP on In2 and DM on F.Cu, and the pair split its layer set
             # (quality A3). Both nets may use only the layers ALL of the group's own fixed
             # copper already shares (else any layer that copper uses).
-            if g.get("same_layer") and names:
+            if same and names:
                 for x in names:
                     by[x].same_layer = True
             # ⚠ A PAD-MERGE CONNECTOR IS JOINED FIRST, INSIDE ITS CIRCLE, and the pair RUNS
@@ -363,7 +366,7 @@ class Router:
                     r = float(g.get("merge_r", 4.0)) - 0.5
                     for x in names:
                         by[x].merge = (at[0], at[1], r)
-                    if g.get("same_layer"):
+                    if same:
                         lid = {n_: k for k, n_ in enumerate(m.route_layers)}
                         run = set(range(len(m.route_layers)))
                         for p in m.pads:
@@ -387,7 +390,7 @@ class Router:
             # negotiation ended with the pair split -- which no finish attempt could undo on
             # a board settled round it. An engineer lays a hub-to-PHY pair on the layer both
             # chips sit on. Same strict-then-relaxed rule as the merge case.
-            if g.get("same_layer") and not g.get("merge_at") and names:
+            if same and not g.get("merge_at") and names:
                 lid_ = {n_: k for k, n_ in enumerate(m.route_layers)}
                 run = set(range(len(m.route_layers)))
                 for p in m.pads:
@@ -397,27 +400,24 @@ class Router:
                     for x in names:
                         by[x].run_layers = run
             if len(names) == 2:
-                a_, b_ = by[names[0]], by[names[1]]
-                b_.partner = a_
-                a_.mate, b_.mate = b_, a_
-                self.nets.remove(b_)
-                self.nets.insert(self.nets.index(a_) + 1, b_)
+                partner_up(by[names[0]], by[names[1]])
+        for _label, ns in pairs:             # a pair declared in diff_pairs alone
+            got = [by[x] for x in ns if x in by]
+            if len(got) == 2 and all(x.mate is None for x in got):
+                partner_up(got[0], got[1])
+        # the pairs this run routes (a pair already joined up has no net here)
+        self.pairs_plain = [label for label, ns in pairs if any(x in by for x in ns)]
+        if self.pairs_plain:
+            self.log("  " + self.pairs_note())
         self._static_unreachable()
-        self.pairs_open = [(label, [x for x in ns if x in pair_open])
-                           for label, ns in pairs if pair_open & set(ns)]
-        if self.pair_nets:
-            self.log("  %d declared pair net(s) are not routed: their copper stays as it is" % len(self.pair_nets))
-        if self.pairs_open:
-            self.log("  %s (open rails: %s)" % (self.pairs_note(), ", ".join(
-                x for _, ns in self.pairs_open for x in ns)))
         return self.nets
 
     def pairs_note(self):
-        """"2 pair(s) to lay by hand: USBB, SVC" for the declared pairs build_nets found not
-        joined up ("" when there are none). They are not failed nets: the router does not
-        route them, so they count in no open / failed total and drive no retry."""
-        po = getattr(self, "pairs_open", None) or []
-        return "%d pair(s) to lay by hand: %s" % (len(po), ", ".join(label for label, _ in po)) if po else ""
+        """"2 pair(s) routed as plain nets, verify.py judges skew and coupling: USBB, SVC" for
+        the declared pairs this run routes ("" when there are none)."""
+        pp = getattr(self, "pairs_plain", None) or []
+        return ("%d pair(s) routed as plain nets, verify.py judges skew and coupling: %s"
+                % (len(pp), ", ".join(pp))) if pp else ""
 
     # A net whose pieces sit in DIFFERENT regions of the board's static map -- the outline
     # and the rule-area keep-outs, which bind every net alike -- cannot be routed by any
@@ -761,9 +761,8 @@ class Router:
         return (max(0, i0 - mc), min(self.H, i1 + mc + 1), max(0, j0 - mc), min(self.W, j1 + mc + 1))
 
     def _route_net(self, net, pf):
-        m = self.m
         self._partial_open = 0
-        L, H, W = self.L, self.H, self.W
+        H, W = self.H, self.W
         # the global plan's corridor first (globalroute.py), then the net's own windows
         corr = self._corridor(net)
         for strict in ((True, False) if net.run_layers and not net.relaxed else (False,)):
@@ -1074,8 +1073,8 @@ class Router:
     def pair_measure(self, net):
         """{name: (length mm, {layer index: mm}, vias)} for a net of a two-net match group
         and its mate, as verify.py measures them: copper whose midpoint is within the
-        group's merge_r of the merge connector is not counted. None if the net has no mate.
-        (Declared pairs are not routed and never get here: model.pair_groups.)"""
+        group's merge_r of the merge connector is not counted. None if the net has no mate
+        or no match group (a pair declared in diff_pairs alone)."""
         mate = getattr(net, "mate", None)
         if mate is None or net.group is None:
             return None

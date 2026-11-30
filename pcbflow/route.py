@@ -597,10 +597,10 @@ def route(stem, passes=None, timeout=14400, incremental=False, dsn_only=False):
     # all 223 pre-laid segments are advisory. For the GND stitches and the local nets
     # that is fine and arguably the point; they were measured as a help, not a promise.
     #
-    # FOR A DECLARED PAIR IT UNDOES THE LAY. Pairs are laid by hand (declared copper,
-    # notes["tracks"] / ["vias"]) because freerouting has no concept of a differential
-    # pair and routes D+ and D- as two independent nets. Measured on 2026-09-17, the
-    # generator handed over
+    # FOR A DECLARED PAIR IT UNDOES THE LAY. A pair's pre-laid copper (declared in
+    # notes["tracks"] / ["vias"]) is there because freerouting has no concept of a
+    # differential pair and routes D+ and D- as two independent nets. Measured on
+    # 2026-09-17, the generator handed over
     #     DP 11.62 mm / 8 segments / 0 vias      DM 11.80 mm / 8 segments / 0 vias
     # -- matched to 0.18 mm, same shape -- and freerouting gave back
     #     DP 12.78 mm / 7 segments / 1 via       DM 15.44 mm / 12 segments / 0 vias
@@ -662,13 +662,16 @@ def route(stem, passes=None, timeout=14400, incremental=False, dsn_only=False):
         return m.group(0)
     _fix.n = 0
     txt = re.sub(r"\(net ([^)]+)\)\(type route\)", _fix, txt)
-    if frozen and not _fix.n:
+    # (a declared pair with no pre-laid copper is routed like any net: the copper that must
+    # show up fixed is frozen_nets' and whatever a frozen net already has on the board)
+    _laid = {t.GetNetname() for t in board.GetTracks()}
+    _must = set((notes or {}).get("frozen_nets", ())) | (frozen & _laid)
+    if _must and not _fix.n:
         raise SystemExit(
-            "no pre-laid wiring found for the declared differential pair(s) %s -- the "
-            "pair is supposed to be laid (by hand, as declared copper) before the router sees it, so either it "
-            "was not laid or the DSN's wire syntax has changed. Routing on would hand "
-            "the pair to freerouting, which does not know it is one."
-            % ", ".join(sorted(pair_nets)))
+            "no pre-laid wiring found for the frozen net(s) %s -- their copper is "
+            "supposed to be on the board before the router sees it, so either it "
+            "was not laid or the DSN's wire syntax has changed."
+            % ", ".join(sorted(_must)))
 
     # ⚠ LAYER COSTS ARE A DEAD LEVER IN FREEROUTING 2.4.1, AND THE CODE THAT EMITTED
     # THEM IS GONE. The measurement that motivated it stands: in the MCU approach corridor
