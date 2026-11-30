@@ -11,10 +11,9 @@ Nothing here replaces the existing chain. The output of every step below is the 
 layout's gates, the router, close_last and verify exactly as a hand-placed one does, and
 any part can still be pinned by hand.
 
-Pairs are laid by hand and judged by verify.py; the router keeps a declared pair's copper
-as it is and reports an open one as "to lay by hand" (ROUTER.md, Model). In the tables
-below, `pairs` and `uncoupled` date from when the router laid pairs: the score's
-`uncoupled` is now always 0 and `pairs` counts only the two-net match groups it still routes.
+Pairs are routed as plain partnered nets and judged by verify.py; fix a failing pair by hand
+with `pcbflow/lay.py` (ROUTER.md, Model). In the tables below, `uncoupled` dates from when
+the router laid pairs coupled: the score's `uncoupled` is now always 0.
 
 ## Writing intent for a new board (start here)
 

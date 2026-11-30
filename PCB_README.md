@@ -103,7 +103,7 @@ Millimetres, **board-centred, +Y up** (the CAD's frame — `layout.py` flips to 
 | `pin_escapes` | `("U1.27", …)` fine-pitch pins given a stub + via before routing |
 | `edge_escape` | `("J5",)` board-edge headers whose edge-side row is fanned round the other row's ends |
 | `match` | length-matched groups for `verify.py`: `{"name", "nets", "max_skew_mm", "same_layer", "max_vias", "why"}` |
-| `diff_pairs` | declared differential pairs: `{"nets": [dp, dm], "chain": [refs], …}`. A pair -- one of these, or a two-net `match` group with `same_layer` -- is **laid by hand** (`tracks` / `vias`) and judged by `verify.py`. The router keeps its copper as it is and reports an open one as "to lay by hand" |
+| `diff_pairs` | declared differential pairs: `{"nets": [dp, dm], "chain": [refs], …}`. A pair -- one of these, or a two-net `match` group with `same_layer` -- is routed as two plain partnered nets and judged by `verify.py`; fix a failing pair by hand with `pcbflow/lay.py` |
 | `router_passes`, `finish_rounds` | autorouter passes (10) and route-retry rounds (1). Raise only with evidence |
 | `refs_on_fab`, `ref_pos` | move designators to F.Fab on a dense board; or place one by hand |
 | `strip_silk` | ref prefixes of parts no ink may come near (optical sensors) |

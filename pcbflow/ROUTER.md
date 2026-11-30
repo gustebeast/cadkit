@@ -23,7 +23,7 @@ rips up whatever is in the way. Three costs follow, all measured on our boards:
 | Engineer | Router stage |
 |---|---|
 | Looks at the whole ratsnest before drawing anything | **plan**: every net's terminals, connected pieces, width, class |
-| Routes power, pairs and critical nets first, by hand | declared copper and frozen nets stay as layout lays them; declared pairs are laid by hand and never routed (see Model); routed nets get a class order |
+| Routes power, pairs and critical nets first, by hand | declared copper and frozen nets stay as layout lays them; declared pairs are routed as plain partnered nets (see Model); routed nets get a class order |
 | Plans each dense part's fan-out: which pin leaves which way, on which layer, in what order | **escape**: per fine-pitch part, a direction and layer per pin |
 | Gives each layer a job (inner layer runs one way) | layer preference costs |
 | Sees where channels are over-subscribed and moves parts | **congestion map**: coarse global route, also a score layout can use |
@@ -62,16 +62,16 @@ which is placement feedback rather than a coin flip.
   priced every escape and left a net open).
 - **Pad holes**: no via within the fab's pad-hole rule (`HOLE_PAD` 0.45, quality.FAB
   hole_hole_pad) of a drilled pad -- the rules file's hole-to-hole is the via figure.
-- **Pairs are laid by hand** (`model.pair_groups`): a net named in `diff_pairs`, or in a
-  `match` group of exactly two nets with `same_layer` set, is a pair net. The router never
-  searches, rips, re-lays or tunes one: its pads and whatever copper it has are fixed
-  copper every other net keeps clear of. A pair that is not joined up is left open and
-  named on its own -- `2 pair(s) to lay by hand: USBB, SVC` in the log and in ownroute's
-  summary line (`by_hand` in score.py) -- never as a failed net, so it starts no close
-  pass and counts in no open total. verify.py judges the pair as laid. Other match groups
-  (more than two nets, or no `same_layer`) are routed as before: vias priced to
-  `max_vias`, a two-net group's second net drawn beside the first (`PAIR_BAND`), a
-  `same_layer` group kept to its lands' layer (`run_layers`, strict then relaxed).
+- **Pairs are routed as plain partnered nets** (`model.pair_groups`): a net named in
+  `diff_pairs`, or in a `match` group of exactly two nets with `same_layer` set, is a pair
+  net. The router lays no pair coupled. A pair takes the path of any two-net match group:
+  the two nets routed back to back, the second drawn beside the first (`PAIR_BAND`), vias
+  priced to `max_vias`; no `same_layer` layer rule. An open pair net is a failed net like
+  any other. The pairs a run routes are named -- `2 pair(s) routed as plain nets, verify.py
+  judges skew and coupling: USBB, SVC` in the log and ownroute's summary line
+  (`pairs_plain` in score.py). verify.py is the judge; fix a failing pair by hand with
+  `pcbflow/lay.py`. Other match groups are unchanged: a `same_layer` group of more than two
+  nets is kept to its lands' layer (`run_layers`, strict then relaxed).
 - **A pour join must reach the main fill** (`_pour_islands`): a regional pour's join
   via counts only if the refill reaches it. After the negotiation each such net is judged
   as the refill will lay it: its region minus every other net's keep-out, opened by
