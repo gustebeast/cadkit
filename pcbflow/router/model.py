@@ -30,6 +30,28 @@ SUPPLY = ("+", "GND", "VCC", "VDD")
 GROUND_RE = re.compile(r"^(GND|VSS|[A-Z0-9]+_GND|[AD]GND|GND[A-Z0-9_]*)$")   # as quality.GROUND
 
 
+def pair_groups(notes):
+    """The board's declared pairs, as [(label, [net, net])]: every notes["diff_pairs"] entry,
+    and every notes["match"] group of exactly two nets with same_layer set. A pair named
+    both ways is listed once, under its match group's name.
+
+    Pairs are laid by hand and judged by verify.py. The router never routes a pair net:
+    its pads and whatever copper it has are fixed copper like any other, and one that is
+    not joined up is reported "to lay by hand" (negotiate.Router.build_nets)."""
+    out, seen = [], set()
+    for g in notes.get("match", ()) or ():
+        nets = list(g.get("nets", ()) or ())
+        if len(nets) == 2 and g.get("same_layer") and frozenset(nets) not in seen:
+            seen.add(frozenset(nets))
+            out.append((g.get("name") or "/".join(nets), nets))
+    for g in notes.get("diff_pairs", ()) or ():
+        nets = list(g.get("nets", ()) or ())
+        if nets and frozenset(nets) not in seen:
+            seen.add(frozenset(nets))
+            out.append((g.get("name") or "/".join(nets), nets))
+    return out
+
+
 def _copper_layers(txt):
     blk = re.search(r"\n\t\(layers\n(.*?)\n\t\)", txt, re.S)
     names = re.findall(r'\(\d+ "([^"]+\.Cu)" (?:signal|power|mixed|jumper)', blk.group(1)) if blk else []

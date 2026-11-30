@@ -4,13 +4,15 @@
 
 One JSON line per board, keys in order of how much they matter:
   open        connections the router could not make (failed nets + open plane joins)
-  pairs       differential-pair faults (pair_faults)
+  pairs       faults of the two-net match groups the router routes (pair_faults)
   islands     pour pieces left unjoined
-  uncoupled   mm of declared pairs not running coupled
+  uncoupled   always 0: declared pairs are laid by hand, not routed (the key stays for the
+              placement tools that sort on it)
   contention  the negotiation's history cost summed over the board (where nets fought)
   hot         the three most contested 2 mm squares and the parts beside them
   length_mm   routed track length, vias  routed via count, sec  wall time
   failed      the nets behind `open`, faulted  the pairs behind `pairs` (what a placement fix aims at)
+  by_hand     the declared pairs not joined up: left for hand laying, counted in nothing above
 `key` is the tuple to sort placements by: smaller is better.
 
     --save auto            keep each board's route as <stem>.route.pkl (a parent)
@@ -105,11 +107,6 @@ def score(stem, budget_s=900.0, parent=None, save=None):
             if got is not None:
                 isl += sum(1 for q in got[0] if q - 1 < len(n.paths) and n.paths[q - 1].size)
     part = sum(getattr(n, "n_open", 0) or 0 for n in nets if not n.failed)
-    unc = 0.0
-    for n in nets:
-        if (n.mate is not None and n.partner is None and n.group is not None and not n.failed
-                and not n.mate.failed and r._pair_spec(n) is not None):
-            unc += r._uncoupled(n)
     # length and vias straight off the cell paths: a step within a layer is one pitch
     # (or a diagonal), a step between layers at the same cell is a via
     hw = r.H * r.W
@@ -132,13 +129,14 @@ def score(stem, budget_s=900.0, parent=None, save=None):
     # so the A/B of a fix that keeps it read 37 -> 54 open where the connections short went
     # 180 -> 84. joins_open counts what DRC will: a failed net its pieces less one.
     joins = sum(max(1, len(n.pieces) - 1) for n in failed if hasattr(n, "pieces")) + part
-    out = dict(open=len(failed) + part, joins_open=joins, pairs=pairs, islands=isl, uncoupled=round(unc, 2),
+    out = dict(open=len(failed) + part, joins_open=joins, pairs=pairs, islands=isl, uncoupled=0.0,
                contention=round(float(r.hist.sum()), 1), length_mm=round(length, 1),
                vias=vias, hot=hot, sec=round(time.time() - t0, 1),
                failed=sorted({getattr(n, "name", str(n)) for n in failed}
                              | {n.name for n in nets if not n.failed and (getattr(n, "n_open", 0) or 0)}),
                faulted=sorted(n.name for n in nets if n.mate is not None and n.partner is None
-                              and (r.pair_faults(n) or ())))
+                              and (r.pair_faults(n) or ())),
+               by_hand=[label for label, _ in r.pairs_open])
     if delta:
         out["delta"] = delta
     out["key"] = [out["open"], out["pairs"], out["islands"], out["uncoupled"],
