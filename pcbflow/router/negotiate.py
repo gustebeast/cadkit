@@ -38,8 +38,7 @@ if _WORK_RATE > 0.0:
 import numpy as np
 
 from . import search as S
-from .model import GROUND_RE, via_ban_for
-from .coupled import CoupledMixin
+from .model import GROUND_RE, pair_groups, via_ban_for
 
 W_REF = 0.2          # the narrowest track: a wide net's necked width at its lands
 
@@ -93,26 +92,24 @@ class Net:
         self.bbox = None
         self.failed = False
         self.plane = False
-        self.via_mult = 1.0     # a matched pair's vias cost more (its via budget)
-        self.partner = None     # the other net of a pair, routed right after it
-        self.layers_only = None # a same_layer pair's allowed routing layers (indices)
+        self.via_mult = 1.0     # a match group's vias cost more (its via budget)
+        self.partner = None     # the other net of a two-net match group, routed right after it
+        self.layers_only = None # a match group's allowed routing layers (indices)
         self.layers_hard = False  # layers_only from notes["net_layers"]: never relaxed
         self.same_layer = False # in a same_layer match group
         self.merge = None       # (x, y, r): a pad-merge connector's circle (match merge_at)
-        self.run_layers = None  # a same_layer pair's layers OUTSIDE its merge circle
+        self.run_layers = None  # a same_layer group's layers OUTSIDE its merge circle
         self.relaxed = False    # run_layers given up: it shared space round after round
         self.fixed = []         # copper drawn before negotiation (the merge crossing)
         self.stuck = 0          # consecutive rounds this net has shared space
         self.necks = []         # per path: bool per cell, True where it runs necked down
-        self.legs = []          # diff-pair chain hops, in order: (from cells, to cells, label)
-        self.mate = None        # the other net of a matched pair (both directions)
+        self.mate = None        # the other net of a two-net match group (both directions)
         self.group = None       # its match group (board.json "match" entry), if any
-        self.force_layers = None  # the pair finish's layer set for this attempt (outside the merge circle)
         self.main_xy = None     # a pour net's island re-join: the fill its main body reaches (bool[H, W])
         self.keep_paths = None  # ...and the joins of its good pieces, kept as laid {piece: (path, necks)}
 
 
-class Router(CoupledMixin):
+class Router:
     def __init__(self, model, via_cost=15.0, layer_cost=None, log=print, turn45=4.0, turn90=12.0):
         self.m = model
         self.turn45, self.turn90 = np.float32(turn45), np.float32(turn90)
@@ -137,7 +134,6 @@ class Router(CoupledMixin):
         # horizontal/vertical preference on inner layers, outer layers free
         self.dir_cost = np.zeros((self.L, 2), np.float32)
         self.nets = []
-        self.wp_used = set()      # nets that took a symmetric-swap dive
 
     # ----------------------------------------------------------------- pieces
     def build_nets(self, skip=(), pours=None):
@@ -325,7 +321,19 @@ class Router(CoupledMixin):
             _keep = {_lid[L_] for L_ in _lays if L_ in _lid}
             if _nm in by and _keep:
                 by[_nm].layers_only, by[_nm].layers_hard = _keep, True
+        # a declared pair (model.pair_groups) is routed as two plain partnered nets: ordered
+        # back to back and drawn to the partner's band, with none of a same_layer group's
+        # layer rules. verify.py judges its skew and coupling.
+        pairs = pair_groups(m.notes)
+        pair_sets = {frozenset(ns) for _, ns in pairs}
+
+        def partner_up(a_, b_):
+            b_.partner = a_
+            a_.mate, b_.mate = b_, a_
+            self.nets.remove(b_)
+            self.nets.insert(self.nets.index(a_) + 1, b_)
         for g in m.notes.get('match', ()) or ():
+            same = bool(g.get("same_layer")) and frozenset(g.get('nets', ()) or ()) not in pair_sets
             names = [x for x in g.get('nets', ()) if x in by]
             for x in names:
                 by[x].group = g
@@ -340,7 +348,7 @@ class Router(CoupledMixin):
             # bridged J1's B-side DP on In2 and DM on F.Cu, and the pair split its layer set
             # (quality A3). Both nets may use only the layers ALL of the group's own fixed
             # copper already shares (else any layer that copper uses).
-            if g.get("same_layer") and names:
+            if same and names:
                 for x in names:
                     by[x].same_layer = True
             # ⚠ A PAD-MERGE CONNECTOR IS JOINED FIRST, INSIDE ITS CIRCLE, and the pair RUNS
@@ -358,7 +366,7 @@ class Router(CoupledMixin):
                     r = float(g.get("merge_r", 4.0)) - 0.5
                     for x in names:
                         by[x].merge = (at[0], at[1], r)
-                    if g.get("same_layer"):
+                    if same:
                         lid = {n_: k for k, n_ in enumerate(m.route_layers)}
                         run = set(range(len(m.route_layers)))
                         for p in m.pads:
@@ -382,7 +390,7 @@ class Router(CoupledMixin):
             # negotiation ended with the pair split -- which no finish attempt could undo on
             # a board settled round it. An engineer lays a hub-to-PHY pair on the layer both
             # chips sit on. Same strict-then-relaxed rule as the merge case.
-            if g.get("same_layer") and not g.get("merge_at") and names:
+            if same and not g.get("merge_at") and names:
                 lid_ = {n_: k for k, n_ in enumerate(m.route_layers)}
                 run = set(range(len(m.route_layers)))
                 for p in m.pads:
@@ -392,14 +400,24 @@ class Router(CoupledMixin):
                     for x in names:
                         by[x].run_layers = run
             if len(names) == 2:
-                a_, b_ = by[names[0]], by[names[1]]
-                b_.partner = a_
-                a_.mate, b_.mate = b_, a_
-                self.nets.remove(b_)
-                self.nets.insert(self.nets.index(a_) + 1, b_)
-        self._chain_legs(by, lid)
+                partner_up(by[names[0]], by[names[1]])
+        for _label, ns in pairs:             # a pair declared in diff_pairs alone
+            got = [by[x] for x in ns if x in by]
+            if len(got) == 2 and all(x.mate is None for x in got):
+                partner_up(got[0], got[1])
+        # the pairs this run routes (a pair already joined up has no net here)
+        self.pairs_plain = [label for label, ns in pairs if any(x in by for x in ns)]
+        if self.pairs_plain:
+            self.log("  " + self.pairs_note())
         self._static_unreachable()
         return self.nets
+
+    def pairs_note(self):
+        """"2 pair(s) routed as plain nets, verify.py judges skew and coupling: USBB, SVC" for
+        the declared pairs this run routes ("" when there are none)."""
+        pp = getattr(self, "pairs_plain", None) or []
+        return ("%d pair(s) routed as plain nets, verify.py judges skew and coupling: %s"
+                % (len(pp), ", ".join(pp))) if pp else ""
 
     # A net whose pieces sit in DIFFERENT regions of the board's static map -- the outline
     # and the rule-area keep-outs, which bind every net alike -- cannot be routed by any
@@ -510,48 +528,6 @@ class Router(CoupledMixin):
                 keep.append(net)
         self.nets = keep
 
-    def _chain_legs(self, by, lid):
-        """⚠ A diff pair's CHAIN IS AN ORDER, NOT A SET (optical USB_HS, 2026-11-08). The
-        pair runs U31 -> U10 (ESD clamp: D+ on pins 1 and 6, linked under its body) -> J1.
-        Routed as a tree, U31's leg joined whatever copper of the net was cheapest -- even
-        J1's merge, straight past the clamp. Each hop is now drawn part to part, in order,
-        and every hop must end on the next part.
-
-        A PART IS ONE NODE: a hop may land on any of its pads of the net, and the next hop
-        may leave from any of them (or the copper already joining them). Requiring the
-        clamp's far pin for the outgoing hop -- true flow-through -- was tried first: on
-        optical R2 that pin faces a wall (VCAP1, the PHY's 1V8 cap, the oscillator), the
-        hop wrapped round the package and fenced in the other pin, and the pair came out
-        13 mm skewed. Landing on the near pin keeps the clamp ON the line, its own link a
-        2 mm stub, which at 480 Mbps is nothing. spec["pads"] limits a part's candidates
-        as layout does."""
-        m = self.m
-        by_name = {}
-        for p in m.pads:
-            if p.get("name") and p["net"]:
-                by_name.setdefault(p["name"].split(".")[0], []).append(p)
-        for spec in self.m.notes.get("diff_pairs", ()) or ():
-            chain = spec.get("chain") or []
-            keep = spec.get("pads", {}) or {}
-            for name in spec.get("nets", ()):
-                net = by.get(name)
-                if net is None or net.plane or len(chain) < 2:
-                    continue
-                cand = []
-                # ⚠ A STEP MAY NAME ONE PART PER RAIL, "D2|D3" (output_panel THRU, 2026-11-10):
-                # J1's ESD is a diode on each line. Left off the chain they were branches
-                # the pair's lanes never reached, and neither rail could join its diode.
-                for ref in chain:
-                    ps = [p for r_ in ref.split("|") for p in by_name.get(r_, ()) if p["net"] == name
-                          and (r_ not in keep or p["name"].split(".", 1)[1] in keep[r_])]
-                    cand.append(ps)
-                if not all(cand):
-                    continue
-                cells = [np.unique(np.concatenate([self._cells("p", q, lid) for q in ps])) for ps in cand]
-                net.legs = [(cells[k], cells[k + 1], "%s->%s" % (chain[k], chain[k + 1]),
-                             chain[k] in keep, chain[k + 1] in keep)
-                            for k in range(len(chain) - 1)]
-
     def _cells(self, kind, it, lid):
         """Flat indices of the grid cells inside an item's copper, on its layers."""
         m = self.m
@@ -595,52 +571,8 @@ class Router(CoupledMixin):
     WIDEN_AFTER = 3                  # rounds a net may share before its search window widens...
     STALL_ROUNDS = 2                 # ...once the whole negotiation is this many rounds without gain
     SUB_STALL_STOP = 3               # a re-negotiation round locked copper stops this many rounds without gain
-    # ⚠ NEXT TO ITS OWN LANDS A PAIR'S RAILS MEET BY CONSTRUCTION (optical v101, 2026-11-14;
-    # opt-in until its A/B): from round 8 USB_DP / USB_DM shared 11-15 cells with each other
-    # and nothing else, and HUB_PHY_DP / DM 25-28 -- every one of them 0.65-4.3 mm from the
-    # rail's own lands (USB in rounds 11-19: 1.0-2.5 mm), in the fan-out where the two leave
-    # fine-pitch pins (U10 / J1, 0.5 mm) closer than the pair band's spacing; none along the
-    # run. Counted as sharing, it priced both rails off their own exits round after round
-    # (pf 55 -> 2361) to no end. Overlap ONLY with the mate, within MATE_LAND_MM of the net's
-    # own lands, is not sharing in the negotiation; the pair finish lays that fan-out
-    # (coupled.py) and pair_faults still judges it. 0 = off.
-    MATE_LAND_MM = float(os.environ.get("OWNROUTE_MATE_LAND_MM", "0"))
-
-    def _drop_mate_land(self, net, c):
-        """`c` (shared track cells of one of `net`'s paths) less those near `net`'s own lands
-        whose only other occupant is its pair mate."""
-        mates = list({id(o): o for o in (net.mate, net.partner) + tuple(x for x in self.nets if x.partner is net)
-                      if o is not None and o is not net and o.n_t}.values())
-        if not mates or not net.pieces:
-            return c
-        HW, W = self.H * self.W, self.W
-        lc = np.unique(np.concatenate([np.asarray(q_, np.int64) % HW for q_ in net.pieces]))
-        li, lj = lc // W, lc % W
-        r2 = c % HW
-        ci, cj = r2 // W, r2 % W
-        lim = (self.MATE_LAND_MM / self.m.pitch) ** 2
-        near = np.zeros(c.size, bool)
-        for s0 in range(0, lc.size, 4096):          # chunked: c x lands can be large
-            d2 = (ci[:, None] - li[None, s0:s0 + 4096]) ** 2 + (cj[:, None] - lj[None, s0:s0 + 4096]) ** 2
-            near |= (d2 <= lim).any(axis=1)
-        if not near.any():
-            return c
-        for o in mates:
-            self._unmark(o)
-        try:
-            still = self.occ_t[c[near]] >= 2        # shared with someone besides the mate
-        finally:
-            for o in mates:
-                self._mark(o)
-        keep = ~near
-        keep[np.nonzero(near)[0][still]] = True
-        return c[keep]
-
     SEED_JITTER = 0.15               # OWNROUTE_SEED: round-one order, each net's span scaled by 1 +- this
     RELAX_AFTER = 10                 # rounds a layer-held pair may share before it is relaxed (4 relaxed USB mid-negotiation, 11-08)
-    # TRIED AND REJECTED 2026-11-20: relaxing such a pair AS A PAIR (mate follows its leader's layer
-    # changes, ROUTER_PAIR_RELAX_LOCK) -- brain_board W48k seed 1 2 -> 16 unconnected, seed 2 3 -> 17,
-    # GADGET still open. Do not retry the lockstep relax.
     FILL_MARGIN = 0.15               # a plane-join via's pad this far inside the fill's edge
     PAD_OWN_JOIN = os.environ.get("OWNROUTE_PAD_OWN_JOIN", "1") == "1"   # build_nets: an SMD plane pad gets its own stub + via
     PLANE_JOIN_MM = (2.0, 6.0)       # a plane join looks this near its piece first (then everywhere)
@@ -649,7 +581,6 @@ class Router(CoupledMixin):
     NECK_W = W_REF                   # a net's width where it necks down at its own lands
     NECK_MM = 1.2                    # ...within this distance of its own copper
     TURN_STATES_MAX = 40_000_000     # heading-aware search up to this many states (x9 cells)
-    PAIR_PUSH = 0.5                  # the finish's push attempts: others' copper at this price, no history (_finish_pairs)
     PLANE_PARTIAL = True             # a plane net still sharing loses only its sharing joins (_rip)
     PLANE_OPEN_PIECE = os.environ.get("ROUTER_PLANE_OPEN_PIECE", "1") == "1"   # see _to_plane
     # ⚠ THE LAST ROUND IS NOT THE BEST ROUND (brain_board mV25, 2026-11-17): pf x1.6 a round
@@ -660,31 +591,12 @@ class Router(CoupledMixin):
     TREE_PARTIAL = os.environ.get("ROUTER_TREE_PARTIAL", "1") == "1"   # see _bad_joins
     RIP_RECHECK = os.environ.get("ROUTER_RIP_RECHECK", "1") == "1"     # see _rip
     NO_SHORTS_COVER = os.environ.get("ROUTER_NO_SHORTS_COVER", "1") == "1"   # see _no_shorts
-    RIP_MATE_LAND = os.environ.get("ROUTER_RIP_MATE_LAND", "1") == "1"       # see _rip
-    PAIR_LOCKSTEP = os.environ.get("ROUTER_PAIR_LOCKSTEP", "0") == "1"       # see _route_in
-    LOCKSTEP_MM = float(os.environ.get("ROUTER_LOCKSTEP_MM", "1.0"))
-    # ⚠ LOCKSTEP ONLY IN THE PAIR FINISH WAS TRIED AND REJECTED (brain_board rPS_11L1/11L2 vs
-    # rPS_11k1, esc11 seed 1, 2026-11-22): the rule applied only in _finish_pairs /
-    # _fallback_pairs left joins_open 156 / 149 against 152, and pair parity worse -- 63 hard
-    # pair FAILs against 39, GADGET 10 vias against 2, MCU 4 against 8. The flag is deleted.
-    # ⚠ OFF BY DEFAULT AGAIN (lead's rule, 2026-11-18): on the same placement (mV34) the full
-    # flow finished 25 unconnected with LOCKSTEP 1 / BAND 0.3 (mV54) and 3 with 0 / 0.6
-    # (mV55, as mV41): parity improved (4 of 10 pairs mismatched, from 5) but closure is
-    # worth more. Back on only after a finished-board A/B (2 replays an arm) shows it costs none.
-    # ⚠ THE MATE'S BAND PULLS HARDER UNDER LOCKSTEP (brain_board mV52d/e, 2026-11-18): at x0.6
-    # lockstep's mates kept their layers but wandered (uncoupled 352 / 692 mm); x0.3 brought it
-    # to 194 / 194 with parity kept. Tightening LOCKSTEP_MM to 0.6, or pricing a pair's vias off
-    # the congestion (PAIR_VIA_REL, deleted), made rails fail instead (joins_open 60 / 60).
-    PAIR_BAND = float(os.environ.get("ROUTER_PAIR_BAND", "0.6"))   # the mate's price in its band
+    PAIR_BAND = float(os.environ.get("ROUTER_PAIR_BAND", "0.6"))   # the partner's price in its band (_route_in)
     TREE_PARTIAL_MIN = 6             # pieces: a smaller tree net is ripped whole, as before
     # pf's ceiling (0 = none). Past a few hundred, occupied cells are walls whatever pf is,
     # and the round-to-round swing (mV25: 21..41 sharing from pf 1e3 on) is the price
     # outrunning history (hf 0.4 a round): a capped pf leaves history to break the ties.
     PF_MAX = float(os.environ.get("ROUTER_PF_MAX", "0"))
-    PAIR_DISPLACE = 3                # rule-meeting attempts _displace may try per pair
-    PAIR_REOPEN = True               # the pair finish also takes on a pair the negotiation ripped out
-    COUPLE_WALLS = True              # a coupled centreline goes round pairs already to the rules
-    PAIR_WALL = True                 # in a pair attempt the mate's copper is a wall (_pair_try)
     PLANE_MAIN = True                # plane joins aim at the main body's fill as it stands (_rounds)
     # RAILS EARLY (DEFAULT; OWNROUTE_RAILS_EARLY=0 turns it off; the EE order, power before
     # signals): rails -- non-plane nets drawn at least RAIL_W_MIN wide -- are negotiated alone on
@@ -701,7 +613,6 @@ class Router(CoupledMixin):
     RAILS_HOLD_ROUNDS = 3
     RAILS_BUDGET = 0.2               # share of the run's budget each early stage may spend
     NOPATH_RETRY = 3                 # rounds a net may find no path before _rounds stops searching it
-    PAIR_RENEG_S = 120.0             # a pair refinish's re-negotiation budget (_pair_renegotiate)
     PLANE_KEEP = True                # a sharing plane net re-joins only its sharing pieces (_rounds)
     LEFT_ISLANDS = os.environ.get("OWNROUTE_LEFT_ISLANDS", "1") != "0"   # _left_w: island-only plane net = its islands
     ESC_PLANE_PINS = os.environ.get("OWNROUTE_ESC_PLANE_PINS", "0") != "0"  # _escape_map: plane pins off their pour's layers (opt-in pending mL2)
@@ -715,61 +626,11 @@ class Router(CoupledMixin):
     # for one 46 mm net). See search.astar_s_h.
     HMAP = True
 
-    # ⚠ "NO PATH" IS PROVEN BY LABELLING, NOT BY FLOODING (optical USB_DM, 2026-11-09): a
-    # hop with no way through a 12 mm window popped 8.1 M states to say so, and the pair
-    # finish asked that question twice an attempt -- 71 of its 85 s. Connected components
-    # of the passable cells, joined across layers wherever a via may stand, are a superset
-    # of what the search can reach (it moves 8-way, changes layer only at a via cell), so
-    # "not connected" is exactly "no path" and the search is skipped. Asked only where
-    # "no path" is common (a pair's hops, tried in small windows first): before every
-    # search it cost output_panel 48 -> 81 s.
-    REACH_MIN = 300_000              # cells (L x h x w) from which a search is checked first
-
-    def _reachable(self, cellf, vcellf, src_idx, tgt, L, h, w):
-        from scipy.ndimage import label
-        fin = np.isfinite(cellf).reshape(L, h, w)
-        s_ok = src_idx[fin.ravel()[src_idx]]
-        if s_ok.size == 0:
-            return False
-        if tgt[s_ok].any():
-            return True
-        labs = np.zeros((L, h, w), np.int32)
-        base = 0
-        st8 = np.ones((3, 3), bool)
-        for k in range(L):
-            if fin[k].any():
-                lk, nk = label(fin[k], structure=st8)
-                labs[k] = np.where(lk > 0, lk + base, 0)
-                base += nk
-        up = np.arange(base + 1)
-
-        def find(a):
-            while up[a] != a:
-                up[a] = up[up[a]]
-                a = up[a]
-            return a
-        vf = np.isfinite(vcellf).reshape(h, w)
-        for k1 in range(L):
-            for k2 in range(k1 + 1, L):
-                mm = vf & fin[k1] & fin[k2]
-                if mm.any():
-                    key = np.unique(labs[k1][mm].astype(np.int64) * (base + 1) + labs[k2][mm])
-                    for a_, b_ in zip((key // (base + 1)).tolist(), (key % (base + 1)).tolist()):
-                        ra, rb = find(a_), find(b_)
-                        if ra != rb:
-                            up[ra] = rb
-        lf = labs.ravel()
-        sr = {find(int(x)) for x in np.unique(lf[s_ok])}
-        tl = np.unique(lf[np.flatnonzero(tgt)])
-        return any(find(int(x)) in sr for x in tl if x > 0)
-
-    def _astar(self, cellf, vcellf, src, tgt, L, h, w, tb, dir_cost, vmult=1.0, check=False):
+    def _astar(self, cellf, vcellf, src, tgt, L, h, w, tb, dir_cost, vmult=1.0):
         vc = np.float32(self.via_cost * vmult)
         bufs = self.__dict__.setdefault("_bufs", S.Buffers())
         src_idx = np.flatnonzero(src).astype(np.int64)
         eps = np.float32(self.ASTAR_EPS)
-        if check and L * h * w >= self.REACH_MIN and not self._reachable(cellf, vcellf, src_idx, tgt, L, h, w):
-            return np.empty(0, np.int64)
         turn = L * h * w * 9 <= self.TURN_STATES_MAX and self.turn45 + self.turn90 > 0
         _WORK[0] += L * h * w * (9 if turn else 1)
         if self.HMAP:
@@ -831,7 +692,6 @@ class Router(CoupledMixin):
     ESC_MM = 0.8
     ESC_PITCH = 0.8                  # a part is fine-pitch below this pad pitch...
     ESC_PINS = 8                     # ...with at least this many pads
-    ESC_VIA_BAN = True               # a coupled lay's vias keep off other nets' fine-pitch escape stubs
 
     def _escape_map(self):
         es = getattr(self, "_esc", None)
@@ -901,12 +761,8 @@ class Router(CoupledMixin):
         return (max(0, i0 - mc), min(self.H, i1 + mc + 1), max(0, j0 - mc), min(self.W, j1 + mc + 1))
 
     def _route_net(self, net, pf):
-        m = self.m
         self._partial_open = 0
-        L, H, W = self.L, self.H, self.W
-        self._wp_off = self._mate_dive(net)
-        if self._wp_off is not None:
-            net.relaxed = True             # its mate dived: it must be free to follow
+        H, W = self.H, self.W
         # the global plan's corridor first (globalroute.py), then the net's own windows
         corr = self._corridor(net)
         for strict in ((True, False) if net.run_layers and not net.relaxed else (False,)):
@@ -919,8 +775,8 @@ class Router(CoupledMixin):
             # STALL_ROUNDS rounds), a net that has shared WIDEN_AFTER rounds starts at
             # 12 mm, after twice that over the whole board. Only when stalled: widening
             # while the negotiation still improved moved optical's nets round its USB pair
-            # and left the pair unfinishable; and never a matched pair, which has its own
-            # way out (RELAX_AFTER, then its finish).
+            # and left the pair unfinishable; and never a two-net match group, which has
+            # its own way out (RELAX_AFTER).
             margins = (4.0, 12.0, 1e4)
             if net.mate is not None or not getattr(self, "_stalled", False):
                 pass
@@ -953,8 +809,7 @@ class Router(CoupledMixin):
         # fixed-copper legality for this net in the window
         nid = net.id
         sl = (slice(None), slice(i0, i1), slice(j0, j1))
-        own_ids = getattr(net, "ids", None)    # a pair's centreline owns both rails' copper
-        fd = np.where(np.isin(m.n1[sl], own_ids) if own_ids else m.n1[sl] == nid, m.d2[sl], m.d1[sl])
+        fd = np.where(m.n1[sl] == nid, m.d2[sl], m.d1[sl])
         legal = fd >= net.width / 2.0 + m.clear + m.margin
         legal &= (m.edge[i0:i1, j0:j1] >= net.width / 2.0 + m.edge_clear + m.margin)[None]
         allowed = net.layers_only if net.layers_hard else (None if net.relaxed else net.layers_only)
@@ -968,36 +823,6 @@ class Router(CoupledMixin):
             for k in range(L):
                 if k not in allowed:
                     legal[k] = False
-        # ⚠ A RELAXED PAIR STILL CHANGES LAYER AS A PAIR (brain_board mV41, 2026-11-18): every USB
-        # pair hit RELAX_AFTER ("routing it on any layer"), both rails went free independently,
-        # and verify failed them all -- GADGET_DP 13 vias against DM's 5, FLASH_DM 15, one rail
-        # diving without its mate. With ROUTER_PAIR_LOCKSTEP=1 the mate of a relaxed pair may be
-        # on layer k only within LOCKSTEP_MM of its leader's copper on k (so it changes layer
-        # where the leader does: mated vias), any layer within MATE_LAND_MM of its own lands
-        # (the fan-out); the leader keeps the freedom the relax gave it.
-        if (self.PAIR_LOCKSTEP
-                and net.relaxed and net.same_layer and net.partner is not None
-                and net.partner.paths and not net.partner.failed):
-            lead = np.zeros((L, h, w), bool)
-            for p_ in net.partner.paths:
-                if not p_.size:
-                    continue
-                kk = p_ // (H * W)
-                rr = p_ % (H * W)
-                ii, jj = rr // W - i0, rr % W - j0
-                ok = (ii >= 0) & (ii < h) & (jj >= 0) & (jj < w)
-                lead[kk[ok], ii[ok], jj[ok]] = True
-            if lead.any():
-                own2 = np.zeros((h, w), bool)
-                for p_ in net.pieces:
-                    rr = p_ % (H * W)
-                    ii, jj = rr // W - i0, rr % W - j0
-                    ok = (ii >= 0) & (ii < h) & (jj >= 0) & (jj < w)
-                    own2[ii[ok], jj[ok]] = True
-                land = (np.sqrt(S.edt_sq(own2)) * m.pitch <= max(self.MATE_LAND_MM, 1.0)) if own2.any()                     else np.zeros((h, w), bool)
-                for k in range(L):
-                    near = (np.sqrt(S.edt_sq(lead[k])) * m.pitch <= self.LOCKSTEP_MM) if lead[k].any()                         else np.zeros((h, w), bool)
-                    legal[k] &= near | land
         circle = None
         if net.merge is not None:
             X, Y = np.meshgrid(m.cx[j0:j1], m.cy[i0:i1])
@@ -1010,86 +835,14 @@ class Router(CoupledMixin):
             for k in range(L):
                 if k not in net.run_layers:
                     legal[k] = False
-        if net.force_layers is not None:
-            for k in range(L):
-                if k not in net.force_layers:
-                    legal[k] = (legal[k] & circle) if circle is not None else False
         corr = getattr(self, "_corr", None)
         if corr is not None:
             gb = self._gr.b
             legal &= corr[np.ix_(np.arange(i0, i1) // gb, np.arange(j0, j1) // gb)][None]
-        # ⚠ A COUPLED PAIR'S CENTRELINE GOES ROUND THE PAIRS ALREADY TO THE RULES (output_panel
-        # HUB_DN2 / HUB_UP / HUB_DN3, 2026-11-10): the line ran straight over a pair the
-        # finish had already passed, the coupled lay met every rule through its copper, and
-        # _displace -- which holds every pair to the rules still -- could not move it: put
-        # back, every time, and the pair kept as negotiated 20 mm apart. Those pairs are a
-        # wall to the line: a track's gap from their copper, layer by layer.
-        walls = getattr(self, "_mid_walls", None)
-        if walls and net.name.endswith("~pair"):
-            from scipy.ndimage import distance_transform_edt
-            for o in walls:
-                hit = np.zeros((L, h, w), bool)
-                for pth in o.paths:
-                    kk = pth // (H * W)
-                    rr_ = pth % (H * W)
-                    ii, jj = rr_ // W - i0, rr_ % W - j0
-                    ok = (ii >= 0) & (ii < h) & (jj >= 0) & (jj < w)
-                    hit[kk[ok], ii[ok], jj[ok]] = True
-                gap = (net.width + o.width) / 2.0 + m.clear + m.margin
-                for k in range(L):
-                    if hit[k].any():
-                        legal[k] &= distance_transform_edt(~hit[k]) * m.pitch >= gap
-        lane = self._lane_win(net, win)        # a coupled pair's rail keeps to its lane
-        if lane is not None:
-            legal &= lane[0]
         nvd = getattr(net, "via_d", None) or m.via_d     # a power net's via is its own size (model.via_size)
         vlegal = np.all(fd >= nvd / 2.0 + m.clear + m.margin, axis=0)
         vlegal &= m.edge[i0:i1, j0:j1] >= nvd / 2.0 + m.edge_clear + m.margin
         vlegal &= ~via_ban_for(m, net.id, (i0, i1, j0, j1), nvd)
-        ve = getattr(net, "via_erode", 0.0)     # a pair's centreline: room for both vias
-        if ve > 0 and vlegal.any():
-            # ⚠ ERODED ONCE PER WINDOW, BY DISTANCE (optical, 2026-11-10): scipy's
-            # binary_erosion by the disk was 12.7 s of an 82 s route, the same centreline
-            # window eroded again for every slack, order and via price the finish tries.
-            # The mask comes from fixed copper, the edge and the via bans only -- none
-            # change during a route -- so it is kept per (owner, window, radius). A cell
-            # survives a disk erosion iff the nearest blocked cell (outside the window
-            # counts as blocked, scipy's border) is further than the radius: one distance
-            # transform, identical to the erosion (checked on 450 masks).
-            from scipy.ndimage import distance_transform_edt
-            rr_ = int(math.ceil(ve / m.pitch))
-            key = (tuple(sorted(own_ids)) if own_ids else nid, i0, i1, j0, j1, rr_)
-            cache = self.__dict__.setdefault("_erode_cache", {})
-            if key not in cache:
-                pad = np.zeros((h + 2, w + 2), bool)
-                pad[1:-1, 1:-1] = vlegal
-                cache[key] = distance_transform_edt(pad)[1:-1, 1:-1] > rr_
-            vlegal = cache[key]
-        # ⚠ A COUPLED LAY'S VIAS STAND CLEAR OF OTHER PINS' EXITS (output_panel HUB_DN3 after
-        # the U4 port swap, 2026-11-10): HUB_DN3 has one pocket to change layer in, east of
-        # U4 pins 9/10 between HUB_DN1 (crossing to U1) and pin 8. The coupled rails, free to
-        # place their vias round the centreline's layer change, stacked them across the line
-        # -- DM's 1.3 mm in front of pin 8, HUB_DN2_DP's only way out. The lay met every rule
-        # 0.8 mm apart, every re-negotiation round it left pin 8 boxed in, and it was put
-        # back: the pair ran 6 mm apart. A track crossing an escape stub pays ESC_COST and can
-        # be moved off it; a via there leaves the pin nowhere to go. Inside a coupled lay
-        # (the centreline and its laned rails) no via stands in another net's fine-pitch
-        # escape stub; the rails then stagger theirs inside the pocket. Router-alone: HUB_DN3
-        # 6.1 -> 0.0 mm, the board's pairs 8.8 -> 0.6. NOT for every via (every net: optical's
-        # ULPI fan-out reshuffled both ways, 554.7 -> 557.5) nor every pair rail (optical USB,
-        # laid uncoupled, lost the vias it needs by U7: 9.1 -> 41.6).
-        if (self.ESC_VIA_BAN and self.ESC_COST > 1.0 and (own_ids or lane is not None)
-                and vlegal.any()):
-            from scipy.ndimage import distance_transform_edt
-            ids = tuple(sorted(own_ids)) if own_ids else (nid,)
-            cache = self.__dict__.setdefault("_erode_cache", {})
-            vkey = ("escv", ids, i0, i1, j0, j1)
-            if vkey not in cache:
-                es = self._escape_map()[sl]
-                oth = ((es != 0) & ~np.isin(es, ids)).any(axis=0)
-                cache[vkey] = (distance_transform_edt(~oth) * m.pitch >= m.via_d / 2.0) if oth.any() else None
-            if cache[vkey] is not None:
-                vlegal = vlegal & cache[vkey]
         occ =self.occ_t.reshape(L, H, W)[sl].astype(np.float32)
         if net.width > self.wref + 1e-6:
             rr = int(math.ceil((net.width - self.wref) / 2.0 / m.pitch))
@@ -1144,9 +897,6 @@ class Router(CoupledMixin):
                     near = np.sqrt(S.edt_sq(own[k])) * m.pitch <= self.NECK_MM
                     neck_ok[k] = near & narrow[k] & ~legal[k]
             np.multiply(cell, 2.0, out=cell, where=neck_ok)
-        if lane is not None:
-            neck_ok &= lane[0]
-            np.multiply(cell, self.BAND_COST, out=cell, where=lane[1])
         cell[~(legal | neck_ok)] = np.inf
         if getattr(m, "frozen_any", False):
             # a frozen power band is a wall to every other net (model.frozen_net)
@@ -1177,9 +927,8 @@ class Router(CoupledMixin):
                 ok = (ii >= 0) & (ii < h) & (jj >= 0) & (jj < w)
                 cell[kk[ok], ii[ok], jj[ok]] = np.inf
         self._neck_win = (neck_ok, h, w, i0, j0)
-        # ⚠ A PAIR RUNS TOGETHER: the second net of a matched pair is drawn to the band one
-        # pitch off its partner's centreline -- what an engineer does by routing the two as
-        # one (coupled pair routing proper is ROUTER.md milestone 3; this is its first step)
+        # ⚠ A TWO-NET MATCH GROUP RUNS TOGETHER: its second net is drawn to the band one
+        # pitch off its partner's centreline -- what an engineer does by routing the two as one
         if net.partner is not None and net.partner.paths:
             from scipy.ndimage import distance_transform_edt
             mine = np.zeros((L, h, w), bool)
@@ -1202,8 +951,6 @@ class Router(CoupledMixin):
                     cell[k][a0:a1, b0:b1][band] *= self.PAIR_BAND
         occv = self.occ_v.reshape(H, W)[i0:i1, j0:j1].astype(np.float32)
         hv = self.hist_v.reshape(H, W)[i0:i1, j0:j1]
-        if lane is not None:
-            vlegal = vlegal & lane[2]
         vcell = np.where(vlegal, (1.0 + hv) * (1.0 + pf * occv), np.inf).astype(np.float32)
         if fz_ban is not None:
             vcell[fz_ban.any(axis=0)] = np.inf       # a via is on every layer, the band's too
@@ -1217,63 +964,6 @@ class Router(CoupledMixin):
                 ii, jj = f // W - i0, f % W - j0
                 ok = (ii >= 0) & (ii < h) & (jj >= 0) & (jj < w)
                 vcell[ii[ok], jj[ok]] = np.inf
-        # ⚠ IN A PAIR ATTEMPT THE MATE IS A WALL, NOT A PRICE (optical HUB_PHY, 2026-11-09):
-        # _pair_try refuses any attempt whose rails overlap, and at the finish's price the
-        # cheapest way past other nets' copper was straight over the mate -- every attempt
-        # refused, none ever offered to _displace, the pair left split across layers. An
-        # engineer lays the second rail beside the first and moves what is in the way: here
-        # it may not touch the mate, so it takes the lane through others' space, and that
-        # attempt goes to _displace like any other laid to the rules.
-        mt = net.mate if net.mate is not None else net.partner
-        if getattr(self, "_pair_wall", False) and mt is not None and mt.paths:
-            from scipy.ndimage import distance_transform_edt
-            theirs = np.zeros((L, h, w), bool)
-            mine_ = np.zeros((L, h, w), bool)
-            for src_, dst_ in ((mt.paths, theirs), (net.pieces, mine_)):
-                for pth in src_:
-                    kk = pth // (H * W)
-                    rr_ = pth % (H * W)
-                    ii, jj = rr_ // W - i0, rr_ % W - j0
-                    ok = (ii >= 0) & (ii < h) & (jj >= 0) & (jj < w)
-                    dst_[kk[ok], ii[ok], jj[ok]] = True
-            gap = (net.width + mt.width) / 2.0 + m.clear + m.margin
-            # ⚠ A VIA IS WIDER THAN A TRACK (coupled pairs, optical HUB_PHY, 2026-11-10): the
-            # wall kept a track's gap from the mate's centreline, and in the via disks one
-            # rail ran inside the other's via keep-out -- the rails overlapped and the
-            # attempt was refused. Round the mate's vias a track keeps a via's gap; this
-            # rail's own vias keep a via's gap from the mate's tracks and vias.
-            vgap = m.via_d / 2.0 + net.width / 2.0 + m.clear + m.margin
-            vtgap = m.via_d / 2.0 + mt.width / 2.0 + m.clear + m.margin
-            vvgap = m.via_d + m.clear + m.margin
-            tvia = np.zeros((h, w), bool)
-            for pth in mt.paths:
-                kk = pth // (H * W)
-                for t_ in np.nonzero(kk[1:] != kk[:-1])[0]:
-                    rr_ = int(pth[t_] % (H * W))
-                    ii, jj = rr_ // W - i0, rr_ % W - j0
-                    if 0 <= ii < h and 0 <= jj < w:
-                        tvia[ii, jj] = True
-            gc_ = int(math.ceil(max(gap, vtgap) / m.pitch)) + 1
-            for k in range(L):
-                if theirs[k].any():
-                    # only round the mate's own copper: the transform of the whole window
-                    # cost more than the searches it shapes
-                    ti, tj = np.nonzero(theirs[k])
-                    a0, a1 = max(0, ti.min() - gc_), min(h, ti.max() + gc_ + 1)
-                    b0, b1 = max(0, tj.min() - gc_), min(w, tj.max() + gc_ + 1)
-                    dt_ = distance_transform_edt(~theirs[k][a0:a1, b0:b1]) * m.pitch
-                    wall = (dt_ < gap - 1e-6) & ~mine_[k][a0:a1, b0:b1]
-                    cell[k][a0:a1, b0:b1][wall] = np.inf
-                    vcell[a0:a1, b0:b1][(dt_ < vtgap - 1e-6) & ~mine_[k][a0:a1, b0:b1]] = np.inf
-            if tvia.any():
-                gv_ = int(math.ceil(max(vgap, vvgap) / m.pitch)) + 1
-                ti, tj = np.nonzero(tvia)
-                a0, a1 = max(0, ti.min() - gv_), min(h, ti.max() + gv_ + 1)
-                b0, b1 = max(0, tj.min() - gv_), min(w, tj.max() + gv_ + 1)
-                dv_ = distance_transform_edt(~tvia[a0:a1, b0:b1]) * m.pitch
-                for k in range(L):
-                    cell[k][a0:a1, b0:b1][(dv_ < vgap - 1e-6) & ~mine_[k][a0:a1, b0:b1]] = np.inf
-                vcell[a0:a1, b0:b1][dv_ < vvgap - 1e-6] = np.inf
         # the net's own fixed vias: a layer change there is free, through the via itself
         for v in m.vias:
             if v["net"] == net.name:
@@ -1351,120 +1041,6 @@ class Router(CoupledMixin):
                 joined = [q for q in at if q not in todo]
                 merged = np.nonzero(msrc)[0]
                 pieces = [merged] + [p for q, p in enumerate(pieces) if q not in joined]
-        if net.legs:
-            # the chain's hops, pad to pad and in order (_chain_legs); every piece a hop
-            # touches is then one piece, and the open search joins whatever is left
-            # ⚠ A HOP KEEPS CLEAR OF ITS OWN NET'S OTHER COPPER (optical USB_DM, 2026-11-08):
-            # own copper is legal ground, so U31 -> U10.3 walked in through U10.4 and the
-            # link under the clamp -- the stub again, by another door. Every other piece of
-            # the net, and every hop already drawn, is out of bounds to a hop (grown by a
-            # track and a clearance), except the two lands it joins.
-            from scipy.ndimage import binary_dilation
-            rr = int(math.ceil((net.width + m.clear) / m.pitch))
-            yy, xx = np.mgrid[-rr:rr + 1, -rr:rr + 1]
-            disk = (yy * yy + xx * xx) <= rr * rr
-            done = np.zeros(n, np.bool_)
-            np0, nk0, legs_ok = len(paths), len(self._necks), True
-            wp = self._wp_mask(net, win, legal) if getattr(self, "_wp_off", None) is not None else None
-            wleg = None
-            if wp is not None:
-                # the hop nearest the mate's dive carries this net's matching dive
-                wk = np.nonzero(wp)[0] % (h * w)
-                wy, wx = (wk // w).mean(), (wk % w).mean()
-
-                def _cen(c):
-                    q = local(c) % (h * w)
-                    return ((q // w).mean(), (q % w).mean()) if q.size else (1e9, 1e9)
-
-                def _dseg(a, b):
-                    (ay, ax), (by_, bx) = a, b
-                    vy, vx = by_ - ay, bx - ax
-                    vv = vy * vy + vx * vx
-                    t = 0.0 if vv == 0 else max(0.0, min(1.0, ((wy - ay) * vy + (wx - ax) * vx) / vv))
-                    return math.hypot(wy - ay - t * vy, wx - ax - t * vx)
-                wleg = min(range(len(net.legs)),
-                           key=lambda q: _dseg(_cen(net.legs[q][0]), _cen(net.legs[q][1])))
-            for li, (a_c, b_c, _lbl, a_dec, b_dec) in enumerate(net.legs):
-                a_l, b_l = local(a_c), local(b_c)
-                if a_l.size == 0 or b_l.size == 0:
-                    legs_ok = False
-                    break
-                amask = np.zeros(n, np.bool_)
-                amask[a_l] = True
-                bmask = np.zeros(n, np.bool_)
-                bmask[b_l] = True
-                ends = amask | bmask
-                # a part is one node: the whole piece its pads sit in is an end...
-                # ⚠ ...UNLESS ITS LANDING PADS ARE DECLARED (optical USB_HS, 2026-11-09).
-                # diff_pairs pads {J1: [A6, A7]} is the pair's chirality at the socket, and
-                # the merge piece joins A6 to B6: grown to the piece, USB_DP landed on B6
-                # (nearest U10), the pair arrived DM-west-of-DP, crossed again outside the
-                # merge circle, and broke the 2-via budget on 4 of 11 placements. A declared
-                # end is its pads; the rest of its piece is out of bounds like other copper.
-                for p_ in pieces:
-                    if amask[p_].any() and not a_dec:
-                        ends[p_] = True
-                        a_l = np.union1d(a_l, p_)
-                    elif bmask[p_].any() and not b_dec:
-                        ends[p_] = True
-                        b_l = np.union1d(b_l, p_)
-                other = np.zeros(n, np.bool_)
-                for p_ in pieces:
-                    other[p_] = True
-                other |= done
-                other &= ~ends
-                o3 = other.reshape(L, h, w)
-                ban = np.stack([_dilate_disk(o3[k], rr) for k in range(L)]).ravel() & ~ends
-                cl = np.where(ban, np.inf, cellf).astype(np.float32)
-                vl = np.where(ban.reshape(L, h, w).any(axis=0), np.inf, vcell).astype(np.float32)
-                for p_ in (a_l, b_l):
-                    if not np.isfinite(cl[p_]).any():
-                        cl[p_[fdf[p_] >= fdf[p_].max() - 1e-6]] = 1.0
-                s_ = np.zeros(n, np.bool_)
-                s_[a_l] = True
-                t_ = np.zeros(n, np.bool_)
-                t_[b_l] = True
-                tk = b_l % (h * w)
-                tb = np.array([(tk // w).min(), (tk // w).max(), (tk % w).min(), (tk % w).max()], np.int64)
-                legp = None
-                if li == wleg:
-                    legp = self._through(cl, vl, s_, t_, wp & np.isfinite(cl), L, h, w, tb, net.via_mult)
-                    if legp is not None:
-                        self.wp_used.add(net.name)
-                if legp is None:
-                    path = self._astar(cl, vl.ravel(), s_, t_, L, h, w, tb, self.dir_cost, net.via_mult,
-                                       check=True)
-                    if path.size == 0:
-                        legs_ok = False
-                        break
-                    legp = [path]
-                for path in legp:
-                    self._claim_vias(path, vcell, h, w)
-                    done[path] = True
-                    self._necks.append(self._neck_win[0].ravel()[path])
-                    k_ = path // (h * w)
-                    r_ = path % (h * w)
-                    paths.append((k_ * H + (r_ // w + i0)) * W + (r_ % w + j0))
-                # ⚠ A PART IS ONE NODE FOR THE HOP, NOT FOR THE JOIN (brain_board esc11,
-                # 2026-11-22): every pad of both parts was marked done, the pad the hop never
-                # reached included, so the join below took USB-C J1.B7 as joined to A7 and
-                # left it -- USBA_DM_J / USBB_DM_J / SVC_DM open on every seed with the router
-                # reporting them routed. Only the hop's own copper is done; a piece it touches
-                # merges, and the part's other pads are joined (or reported open) like any
-                # other piece.
-            if not legs_ok:
-                # no ordered hop fits in this window: the plain tree, rather than nothing
-                # (a wider window retries the hops first; the last one falls through here)
-                if win != (0, H, 0, W):
-                    return None
-                del paths[np0:]
-                del self._necks[nk0:]
-            else:
-                hit = [q for q, p in enumerate(pieces) if done[p].any()]
-                pieces = ([np.unique(np.concatenate([np.nonzero(done)[0]] + [pieces[q] for q in hit]))]
-                          + [p for q, p in enumerate(pieces) if q not in hit])
-                if len(pieces) == 1:
-                    return paths
         src = np.zeros(n, np.bool_)
         src[pieces[0]] = True
         rest = list(range(1, len(pieces)))
@@ -1494,84 +1070,11 @@ class Router(CoupledMixin):
             paths.append((k * H + (r // w + i0)) * W + (r % w + j0))
         return paths
 
-    # A FORCED PAIR SWAP IS DONE SYMMETRICALLY (optical USB_HS, 2026-11-08). When a
-    # same_layer pair's rails must cross -- the clamp, the socket and the hub pin out in
-    # opposite senses and the board has no room to turn a part -- one rail dives under the
-    # other. Alone, that splits the pair's layer set (quality A3) and gives one rail
-    # discontinuities the other lacks. An engineer swaps P and N with vias on BOTH: so the
-    # mate of a rail that dives passes through the same layer within WP_MM of the dive,
-    # inside a through hop (never a stub).
-    WP_MM = 1.5
-
-    def _mate_dive(self, net):
-        """Full-board cells where this net's pair mate runs off its home layers outside
-        the merge circle (its last laid paths), or None."""
-        mate = getattr(net, "mate", None)
-        home = net.run_layers or net.layers_only
-        if mate is None or not mate.paths or not home or not net.legs:
-            return None
-        if net.name in (getattr(self, "_lanes", None) or {}):
-            return None                 # a coupled rail follows in its lane, not by waypoint
-        H, W = self.H, self.W
-        cells = np.concatenate(mate.paths)
-        k = cells // (H * W)
-        off = cells[~np.isin(k, list(home))]
-        if off.size and net.merge is not None:
-            r_ = off % (H * W)
-            d = np.hypot(self.m.cx[r_ % W] - net.merge[0], self.m.cy[r_ // W] - net.merge[1])
-            off = off[d >= net.merge[2]]
-        return off if off.size else None
-
-    def _wp_mask(self, net, win, legal):
-        """Window-local cells on the mate's dive layers within WP_MM of its dive."""
-        from scipy.ndimage import distance_transform_edt
-        H, W, L = self.H, self.W, self.L
-        i0, i1, j0, j1 = win
-        h, w = i1 - i0, j1 - j0
-        off = self._wp_off
-        k = off // (H * W)
-        r_ = off % (H * W)
-        ii, jj = r_ // W - i0, r_ % W - j0
-        ok = (ii >= 0) & (ii < h) & (jj >= 0) & (jj < w)
-        if not ok.any():
-            return None
-        out = np.zeros((L, h, w), bool)
-        for lay in np.unique(k[ok]).tolist():
-            src = np.ones((h, w), bool)
-            sel = ok & (k == lay)
-            src[ii[sel], jj[sel]] = False
-            near = distance_transform_edt(src) * self.m.pitch <= self.WP_MM
-            out[lay] = near & legal[lay]
-        return out.ravel() if out.any() else None
-
-    def _through(self, cl, vl, s_, t_, wp, L, h, w, tb, vmult):
-        """A hop s_ -> t_ through a waypoint cell (wp): two searches joined at the cell, the
-        second barred from the first's via spot and cells, so the dive has length. None if
-        either half fails."""
-        if not wp.any():
-            return None
-        wk = np.nonzero(wp)[0] % (h * w)
-        tbw = np.array([(wk // w).min(), (wk // w).max(), (wk % w).min(), (wk % w).max()], np.int64)
-        p1 = self._astar(cl, vl.ravel(), s_, wp, L, h, w, tbw, self.dir_cost, vmult)
-        if p1.size == 0:
-            return None
-        at = int(p1[0])
-        v2 = vl.copy()
-        self._claim_vias(p1, v2, h, w)
-        v2[(at % (h * w)) // w, (at % (h * w)) % w] = np.inf
-        c2 = cl.copy()
-        c2[p1[1:]] = np.inf
-        s2 = np.zeros_like(s_)
-        s2[at] = True
-        p2 = self._astar(c2, v2.ravel(), s2, t_, L, h, w, tb, self.dir_cost, vmult)
-        if p2.size == 0:
-            return None
-        return [p1, p2]
-
     def pair_measure(self, net):
-        """{name: (length mm, {layer index: mm}, vias)} for a pair net and its mate, as
-        verify.py measures them: copper whose midpoint is within the group's merge_r of
-        the merge connector is not counted. None if the net is not in a pair."""
+        """{name: (length mm, {layer index: mm}, vias)} for a net of a two-net match group
+        and its mate, as verify.py measures them: copper whose midpoint is within the
+        group's merge_r of the merge connector is not counted. None if the net has no mate
+        or no match group (a pair declared in diff_pairs alone)."""
         mate = getattr(net, "mate", None)
         if mate is None or net.group is None:
             return None
@@ -1602,7 +1105,7 @@ class Router(CoupledMixin):
         return out
 
     def pair_faults(self, net):
-        """verify.py's pair rules on the pair as laid: a list of (fault, net names)."""
+        """verify.py's match rules on a two-net group as laid: a list of (fault, net names)."""
         ms = self.pair_measure(net)
         if not ms or net.failed or net.mate.failed:
             return []
@@ -1620,516 +1123,6 @@ class Router(CoupledMixin):
         if sk is not None and max(ls) - min(ls) > sk:
             bad.append(("skew", tuple(ms)))
         return bad
-
-    # ⚠ A PAIR IS FINISHED AS A PAIR, AFTER THE NEGOTIATION (optical USB_HS, 2026-11-09):
-    # the negotiation relaxed USB_DP / USB_DM to any layer on every placement of an
-    # 18-nudge series, and whether the relaxed pair came out legal was luck -- 4 of 11
-    # valid placements split the layer set, 4 broke the via budget, 1 the skew. The
-    # negotiation's test is "nobody shares a cell", which a split pair passes. So once the
-    # board has settled, each pair that breaks verify's rules is ripped up and laid again
-    # the way an engineer lays it, everything else held: both on the home layers; else one
-    # rail dives on ONE named layer and the other follows through the same spot (each
-    # order, plain and with dives priced harder). The first attempt that meets the rules
-    # and shares nothing is kept; if none does, the fewest faults win, the original first.
-    # ⚠ ONE PAIR MUST NOT TAKE EVERY PAIR'S TIME (brain_board mV43a, 2026-11-18): the pairs go
-    # one after another on what the run has left; FLASH's re-negotiations (3, each put back)
-    # ran 1552 -> 1839 s and HUBU and MCU, next, found the deadline gone -- "kept as
-    # negotiated", then ripped by _no_shorts. With ROUTER_PAIR_SHARE=k each pair works to
-    # k x its fair share of the time left (never under PAIR_SHARE_MIN_S), as close_last does.
-    PAIR_SHARE = float(os.environ.get("ROUTER_PAIR_SHARE", "0"))
-    PAIR_SHARE_MIN_S = 30.0
-    _pair_one = None
-
-    def _finish_pairs(self):
-        if self.PAIR_SHARE <= 0 or getattr(self, "_deadline", None) is None:
-            return self._finish_pairs_()
-        glob = self._deadline
-        heads = [a for a in self.nets if a.mate is not None and a.partner is None and a.group is not None]
-        try:
-            for i, a in enumerate(heads):
-                self._deadline = glob
-                left = glob - _clock()
-                if left > 0:
-                    self._deadline = min(glob, _clock() + max(self.PAIR_SHARE_MIN_S,
-                                                              self.PAIR_SHARE * left / (len(heads) - i)))
-                self._pair_one = a
-                self._finish_pairs_()
-        finally:
-            self._pair_one = None
-            self._deadline = glob
-
-    def _finish_pairs_(self):
-        pf = getattr(self, "_pf_last", 1.0)
-        for a in list(self.nets):
-            b = a.mate
-            if b is None or a.partner is not None or a.group is None:
-                continue
-            if self._pair_one is not None and a is not self._pair_one:
-                continue
-            if self._left(1.0) <= 0.0 and not (a.failed or b.failed):
-                self.log("  pair %s/%s: past the run's deadline, kept as negotiated" % (a.name, b.name))
-                continue
-            if self._only is not None and a not in self._only:
-                continue                 # rescore: a pair kept whole from the parent is finished
-            # ⚠ A PAIR RIPPED OUT IS FINISHED TOO (optical, C102 +0.12/+0.48, 2026-11-10): the
-            # negotiation ended with USB_DP/DM sharing space with LED_ROW, both were ripped,
-            # and the finish skipped them -- the board's most important pair left open while
-            # every attempt below (the push included) was never tried. An engineer lays the
-            # pair and moves the rest; a pair laid with a fault but in nobody's space beats
-            # an open one.
-            opened = a.failed or b.failed
-            if opened:
-                if not self.PAIR_REOPEN:
-                    continue
-                f0 = [("open", (a.name, b.name))]
-            else:
-                f0 = self.pair_faults(a)
-            # ⚠ TO THE RULES IS NOT A PAIR (coupled.py): a declared diff pair whose rails run
-            # apart is re-laid coupled, and kept only if it comes out closer
-            couple = self.COUPLE and not opened and self._pair_spec(a) is not None
-            u0 = self._uncoupled(a) if couple else 0.0
-            only = False
-            if not f0:
-                if not couple or u0 < self.COUPLE_MIN_MM:
-                    continue
-                only = True
-                f0 = [("apart %.1f mm" % u0, (a.name, b.name))]
-            home = set(a.run_layers or a.layers_only or range(self.L))
-            others = sorted((k for k in range(self.L) if k not in home),
-                            key=lambda k: (float(self.layer_cost[k]), k))
-            keep = {x: (x.paths, x.necks, x.failed, x.relaxed, x.force_layers) for x in (a, b)}
-            cands = [(a, b, False, None, 1.0, False, 1.0), (b, a, False, None, 1.0, False, 1.0)]
-            if couple:
-                cpl = [(f_, s_, True, None, 1.0, False, 1.0, None, True, sl)
-                       for sl in self.MID_SLACKS for f_, s_ in ((a, b), (b, a))]
-                cands = list(cpl) if only else cpl + cands
-            # ⚠ A SAME-LAYER PAIR WITH NO HOME LAYERS IS ALSO TRIED ONE LAYER AT A TIME
-            # (optical HUB_PHY, 2026-11-09): free to use every layer, the second rail dived
-            # wherever the first had taken its lane, and the only attempts were the two
-            # orders -- both broke same_layer. An engineer picks the layer for the pair and
-            # lays both on it; each layer is offered, cheapest first, both orders.
-            if a.same_layer and not (a.run_layers or a.layers_only):
-                for k in sorted(range(self.L), key=lambda k: (float(self.layer_cost[k]), k)):
-                    for f_, s_ in ((a, b), (b, a)):
-                        cands.append((f_, s_, True, {k}, 1.0, True, 1.0))
-            # a second dive is what breaks a via budget: the last attempts price vias x5
-            for vm in (1.0, 5.0):
-                for d in others:
-                    for f_, s_ in ((a, b), (b, a)):
-                        for om in (1.0, 4.0):
-                            cands.append((f_, s_, True, home | {d}, om, True, vm))
-            # ⚠ LAY IT WHERE IT SHOULD GO, THEN MOVE THE REST (optical USB_HS, 2026-11-09):
-            # at the finish's congestion price every home-layer attempt went the long way
-            # round other nets (skew 52-77 mm) or dived to cross them (via budget), and
-            # neither is "to the rules", so _displace never saw one. These last attempts
-            # price other nets' copper at PAIR_PUSH outright, with the negotiation's history
-            # set aside -- the short way, on the pair's own layers -- and an attempt to the
-            # rules goes to _displace. (PAIR_PUSH x the finish's price, which runs to the
-            # hundreds, still went the long way on optical C112 +0.05/-0.72.)
-            for f_, s_ in ((a, b), (b, a)):
-                cands.append((f_, s_, False, None, 1.0, True, 1.0, self.PAIR_PUSH))
-            if only:
-                cands = cpl
-            ms0 = self.pair_measure(a)
-            l0 = [v[0] for v in ms0.values()]
-            best, best_key = None, ((1e9, 1e9, 1e9) if opened else (0, len(f0), max(l0) - min(l0)))
-            ruled = []                     # [(shared cells, skew, state)]: to the rules, but in others' space
-            cl_best = None                 # (mm uncoupled, state, cand): the closest clean coupled lay
-            for c in cands:
-                # the run's deadline: past it, the first lay found stands (or the pair keeps
-                # what the negotiation gave it) -- no more attempts (mF replay, 2026-11-13:
-                # 735 s of pair attempts after a 600 s deadline)
-                if self._left(1.0) <= 0.0 and (best is not None or ruled or cl_best is not None):
-                    break
-                is_cpl = len(c) > 8 and c[8]
-                if cl_best is not None and (not is_cpl or cl_best[0] <= 0.0):
-                    break                      # coupled attempts done (or one not apart at all): laid below
-                if len(c) > 7 and c[7] is not None:
-                    # a push: other nets at a low price outright, and none of the history
-                    # the negotiation built up round them (both steer it the long way)
-                    h0, hv0 = self.hist, self.hist_v
-                    self.hist, self.hist_v = np.zeros_like(h0), np.zeros_like(hv0)
-                    try:
-                        got = self._pair_try(c[7], *c[:7])
-                    finally:
-                        self.hist, self.hist_v = h0, hv0
-                else:
-                    self._mid_slack = c[9] if len(c) > 9 else None
-                    if len(c) > 8 and c[8] and self.COUPLE_WALLS:
-                        self._mid_walls = [x for x in self.nets
-                                           if x not in (a, b) and x.mate is not None and x.group is not None
-                                           and not x.failed and not x.mate.failed and x.paths
-                                           and not self.pair_faults(x if x.partner is None else x.mate)]
-                    try:
-                        got = self._pair_try(pf, *c[:7], coupled=len(c) > 8 and c[8])
-                    finally:
-                        self._mid_slack = None
-                        self._mid_walls = None
-                if os.environ.get("PAIR_DEBUG"):
-                    self.log("    try %s first%s relax=%s layers=%s off x%g via x%g: %s apart %.1f" % (
-                        c[0].name, (" coupled slack %g" % c[9]) if len(c) > 9 else "", c[2], c[3], c[4], c[6],
-                        "no path" if got is None else (got, round(max(
-                            v[0] for v in self.pair_measure(a).values()) - min(
-                            v[0] for v in self.pair_measure(a).values()), 2)),
-                        self._uncoupled(a) if couple and got is not None else -1))
-                if got is None:
-                    continue
-                sh, fl = got
-                # a lay out of the rules only by skew is tuned now if it is clear of others;
-                # in others' space it is held for _displace, which tunes it after (TUNE)
-                tuned_late = False
-                if self.TUNE and self._skew_only(fl):
-                    if sh == 0 and self._tune(a):
-                        fl = self.pair_faults(a)
-                    elif sh:
-                        tuned_late = True
-                if only and (fl or self._uncoupled(a) > u0 - self.COUPLE_GAIN_MM):
-                    continue                   # to the rules already: only a closer pair is kept
-                ms = self.pair_measure(a)
-                ls = [v[0] for v in ms.values()]
-                key = (sh, len(fl), max(ls) - min(ls))
-                # ⚠ THE CLOSEST CLEAN COUPLED LAY, NOT THE FIRST (optical u0 USB, 2026-11-10):
-                # the first coupled attempt to come out clean was kept at once -- DP first at
-                # 0.05 mm slack, 10.5 mm apart -- and the three after it were never tried.
-                # Every coupled attempt is laid; the clean one least apart wins.
-                if sh == 0 and not fl and is_cpl and self.COUPLE_BEST:
-                    u_ = self._uncoupled(a) if couple else 0.0
-                    if cl_best is None or u_ < cl_best[0]:
-                        cl_best = (u_, {x: (x.paths, x.necks, x.failed, x.relaxed, x.force_layers)
-                                        for x in (a, b)}, c)
-                    continue
-                if sh == 0 and not fl:
-                    best = None
-                    # ⚠ A CLEAN LAY DOES NOT BEAT A COUPLED ONE THAT NEEDS ROOM (output_panel
-                    # HUB_UP, 2026-11-10): the coupled lays met every rule at 3.0 mm uncoupled
-                    # through 16-23 cells of other nets, and were held for _displace -- then a
-                    # home-layer lay came out clean, 65 mm apart, and won outright. Before an
-                    # uncoupled clean lay is kept, the held coupled ones (COUPLE_GAIN_MM
-                    # closer) get their displacement, most coupled first.
-                    if couple and not (len(c) > 8 and c[8]):
-                        u_c = self._uncoupled(a)
-                        held = sorted((r_ for r_ in ruled if r_[3] < u_c - self.COUPLE_GAIN_MM),
-                                      key=lambda r_: (r_[3], r_[0], r_[1]))
-                        done = next((r_ for r_ in held[:self.PAIR_DISPLACE]
-                                     if self._displace(a, b, r_[2], pf)), None)
-                        if done is not None:
-                            self.log("  pair %s/%s: %s -- laid coupled to the rules through %d cell(s) of "
-                                     "other nets' space, which re-negotiated round it (a clean lay was "
-                                     "%.1f mm uncoupled, this one %.1f)" % (
-                                         a.name, b.name, ", ".join(x[0] for x in f0), done[0], u_c, done[3]))
-                            break
-                    self.log("  pair %s/%s: %s -- refinished (%s first, %s)" % (
-                        a.name, b.name, ", ".join(x[0] for x in f0), c[0].name,
-                        "coupled" if len(c) > 8 and c[8] else
-                        "home layers" if c[3] is None else "+" + "/".join(
-                            self.m.route_layers[k] for k in sorted(c[3] - home))))
-                    break
-                if (not fl or tuned_late) and all(r_[0] != sh for r_ in ruled):
-                    ruled.append((sh, key[2], {x: (x.paths, x.necks, x.failed, x.relaxed, x.force_layers)
-                                          for x in (a, b)}, self._uncoupled(a) if couple else 0.0))
-                if key < best_key:
-                    best_key = key
-                    best = {x: (x.paths, x.necks, x.failed, x.relaxed, x.force_layers) for x in (a, b)}
-            else:
-                if cl_best is None:
-                    # ⚠ MORE THAN THE CHEAPEST (optical C119 -0.07/-0.55, 2026-11-10): USB's
-                    # fewest-cells attempt (45, on In1) left two nets open round it; the
-                    # home-layer one (76 cells) was never tried. Each distinct one, cheapest first.
-                    # ⚠ A COUPLED PAIR TRIES ITS MOST COUPLED LAY FIRST (optical USB_HS unmoved,
-                    # 2026-11-10): fewest shared cells first kept a 0.05 mm-slack lay 10 mm
-                    # uncoupled over a 0.1 mm one at 5.5 mm that displaced just as cleanly.
-                    # _displace refuses any lay that leaves a net open, so the cells it crosses
-                    # are only the tie-break.
-                    ruled.sort(key=lambda r_: (r_[3], r_[0], r_[1]))
-                    done = next((r_ for r_ in ruled[:self.PAIR_DISPLACE]
-                                 if self._displace(a, b, r_[2], pf)), None)
-                    if done is not None:
-                        self.log("  pair %s/%s: %s -- laid to the rules through %d cell(s) of other "
-                                 "nets' space, which re-negotiated round it" % (
-                                     a.name, b.name, ", ".join(x[0] for x in f0), done[0]))
-                        for x in (a, b):
-                            x.force_layers = None
-                        continue
-                    st = best or keep
-                    if opened and not (best and best_key[0] == 0):
-                        st = keep                  # nothing laid clear of other nets: stays open
-                    for x in (a, b):
-                        self._unmark(x)
-                    for x in (a, b):
-                        x.paths, x.necks, x.failed, x.relaxed, x.force_layers = st[x]
-                        self._mark(x)
-                    self.log("  pair %s/%s: %s -- no attempt met the rules%s" % (
-                        a.name, b.name, ", ".join(x[0] for x in f0),
-                        "; kept the one with fewest faults %s" % (best_key,) if best else "; kept as negotiated"))
-            if cl_best is not None:
-                # ⚠ A CLEAN COUPLED LAY DOES NOT BEAT A CLOSER ONE THAT NEEDS ROOM (optical
-                # u10g c05, 2026-11-10): once skew tuning made a 10.5 mm-apart coupled lay
-                # clean, it won outright, and the held lay that displaced cleanly at ~4 mm --
-                # the one kept before tuning existed -- was never tried. As for a clean
-                # uncoupled lay: the held lays COUPLE_GAIN_MM closer get their displacement
-                # first, most coupled first.
-                held = sorted((r_ for r_ in ruled if r_[3] < cl_best[0] - self.COUPLE_GAIN_MM),
-                              key=lambda r_: (r_[3], r_[0], r_[1]))
-                done = next((r_ for r_ in held[:self.PAIR_DISPLACE]
-                             if self._displace(a, b, r_[2], pf)), None)
-                if done is not None:
-                    self.log("  pair %s/%s: %s -- laid coupled to the rules through %d cell(s) of "
-                             "other nets' space, which re-negotiated round it (the closest clean "
-                             "coupled lay was %.1f mm apart, this one %.1f)" % (
-                                 a.name, b.name, ", ".join(x[0] for x in f0), done[0], cl_best[0], done[3]))
-                    for x in (a, b):
-                        x.force_layers = None
-                    continue
-                for x in (a, b):
-                    self._unmark(x)
-                for x in (a, b):
-                    x.paths, x.necks, x.failed, x.relaxed, x.force_layers = cl_best[1][x]
-                    self._mark(x)
-                self.log("  pair %s/%s: %s -- refinished (%s first, coupled, closest of the clean "
-                         "coupled lays: %.1f mm apart)" % (a.name, b.name, ", ".join(x[0] for x in f0),
-                                                          cl_best[2][0].name, cl_best[0]))
-                for x in (a, b):
-                    x.force_layers = None
-                continue
-            for x in (a, b):
-                x.force_layers = None
-
-    # ⚠ THE PAIR FIRST, THEN WHAT IT DISPLACED (optical ONX3, 2026-11-09): eight of eighteen
-    # attempts laid USB_HS to every rule, each through 14-90 cells the board had settled
-    # round the old pair, so all were refused and the FAIL stayed. An engineer lays the
-    # pair and moves the traces in its way. The best such attempt is held and the nets it
-    # crosses negotiate round it; kept only if no more nets end open than before.
-    # ⚠ SKEW IS TUNED, NOT ROUTED AWAY (optical ONX03, USB at U10, 2026-11-10): with the
-    # clamp's rows across the pair's way the rails must twist round it, and every coupled lay
-    # came out ~10 mm long on one rail against an 8.3 mm budget -- no attempt met the rules,
-    # the pair was kept as negotiated with layer and via faults. An engineer lays the pair
-    # and meanders the short rail. A lay whose only fault is skew is tuned: accordion bumps
-    # on a straight stretch of the short rail, on the side clear of everything (its mate
-    # included), sized to bring the skew under the budget.
-    TUNE = True
-    TUNE_GAP = 3.0                   # meander leg spacing, in track widths
-    TUNE_AMAX = 2.5                  # bump height limit, mm
-    TUNE_AIM = 0.5                   # aim the skew this far under the budget, mm
-
-    def _where_cell(self, c):
-        H, W = self.H, self.W
-        r = c % (H * W)
-        return (round(float(self.m.cx[r % W]), 2), round(float(self.m.cy[r // W]), 2), c // (H * W))
-
-    def _covering(self, grp):
-        """Other nets whose track or via keep-out covers a cell grp's copper shares."""
-        HW = self.H * self.W
-        cells = [c for n in grp for c in self._conflicts(n) if c.size]
-        if not cells:
-            return []
-        cells = np.unique(np.concatenate(cells))
-        r2 = np.unique(cells % HW)
-        out = []
-        for o in self.nets:
-            if o in grp:
-                continue
-            if (o.n_t and np.isin(cells, o.rec_t[:o.n_t]).any()) or (o.n_v and np.isin(r2, o.rec_v[:o.n_v]).any()):
-                out.append(o)
-        return out
-
-    def _skew_only(self, fl):
-        return bool(fl) and all(f[0] == "skew" for f in fl)
-
-    def _tune(self, a):
-        """Meander the short rail of a's pair until its skew meets max_skew_mm. Lays only on
-        cells free of every other net's keep-out and fixed copper; True if the pair then
-        meets every rule (else the rail is put back)."""
-        ms = self.pair_measure(a)
-        sk = a.group.get("max_skew_mm") if a.group else None
-        if not ms or sk is None:
-            return False
-        by = {a.name: a, a.mate.name: a.mate}
-        (n_lo, v_lo), (n_hi, v_hi) = sorted(ms.items(), key=lambda kv: kv[1][0])
-        skew = v_hi[0] - v_lo[0]
-        if skew <= sk:
-            return True
-        x = by[n_lo]
-        m = self.m
-        L, H, W = self.L, self.H, self.W
-        HW = H * W
-        need_min = skew - sk + 1e-6
-        need = skew - max(sk - self.TUNE_AIM, 0.0)
-        w = x.width
-        lim = w / 2.0 + m.clear + m.margin
-        saved = (x.paths, x.necks)
-        c_before = sum(c.size for c in self._conflicts(x))
-        self._unmark(x)
-        own = set(int(c) for p in x.paths for c in p)
-
-        def free(k, i, j):
-            if not (0 <= i < H and 0 <= j < W):
-                return False
-            if m.edge[i, j] < w / 2.0 + m.edge_clear + m.margin:
-                return False
-            fd = m.d2[k, i, j] if m.n1[k, i, j] == x.id else m.d1[k, i, j]
-            if fd < lim:
-                return False
-            c = k * HW + i * W + j
-            return self.occ_t[c] == 0 and c not in own
-
-        added = 0.0
-        paths = [p.copy() for p in x.paths]
-        necks = [(x.necks[q].copy() if q < len(x.necks) else np.zeros(p.size, bool)) for q, p in enumerate(x.paths)]
-        for _ in range(4):                       # up to four meanders, longest stretches first
-            if added >= need_min:
-                break
-            stretches = []
-            for q, p in enumerate(paths):
-                if p.size < 3:
-                    continue
-                k = p // HW
-                r = p % HW
-                ii, jj = r // W, r % W
-                di, dj = np.diff(ii), np.diff(jj)
-                same = (k[1:] == k[:-1])
-                t = 0
-                while t < di.size:
-                    u = t
-                    while (u + 1 < di.size and same[u + 1] and same[t] and di[u + 1] == di[t]
-                           and dj[u + 1] == dj[t]):
-                        u += 1
-                    if same[t] and (abs(int(di[t])) + abs(int(dj[t]))) > 0:
-                        stretches.append((u - t + 1, q, t, int(di[t]), int(dj[t])))
-                    t = u + 1
-            stretches.sort(reverse=True)
-            if os.environ.get("PAIR_DEBUG"):
-                self.log("      tune %s: skew %.2f need %.2f (min %.2f), added %.2f, stretches %s" % (
-                    x.name, skew, need, need_min, added, [(s_[0], s_[1], s_[3], s_[4], int(paths[s_[1]][s_[2]] // HW)) for s_ in stretches[:8]]))
-            done = False
-            for n_st, q, t0, d_i, d_j in stretches[:12]:
-                p = paths[q]
-                step = m.pitch * math.hypot(d_i, d_j)
-                S = max(int(math.ceil(self.TUNE_GAP * w / step)),
-                        int(math.ceil((w + m.clear + m.margin) / step)) + 1)
-                nb_max = (n_st - 2 * S) // (2 * S)
-                if nb_max < 1:
-                    continue
-                k0 = int(p[t0] // HW)
-                go = need - added
-                for nb in range(1, nb_max + 1):
-                    A = int(math.ceil(go / (2.0 * nb * step)))
-                    if A * step > self.TUNE_AMAX:
-                        continue
-                    A = max(A, S)
-                    hit = None
-                    for off in range(S, n_st - 2 * S * nb - S + 1, S):
-                        s0 = t0 + off              # meander starts at path index s0
-                        r0 = int(p[s0] % HW)
-                        ci, cj = r0 // W, r0 % W
-                        rep = set(int(c) for c in p[s0:s0 + 2 * S * nb + 1])   # the stretch replaced
-                        for side in (1, -1):
-                            ni, nj = -d_j * side, d_i * side
-                            cells = []
-                            i, j = ci, cj
-                            ok = True
-                            for b in range(nb):
-                                for (si, sj, cnt) in ((ni, nj, A), (d_i, d_j, S), (-ni, -nj, A), (d_i, d_j, S)):
-                                    for _s in range(cnt):
-                                        i += si
-                                        j += sj
-                                        if (k0 * HW + i * W + j) not in rep and not free(k0, i, j):
-                                            ok = False
-                                            break
-                                        cells.append(k0 * HW + i * W + j)
-                                    if not ok:
-                                        break
-                                if not ok:
-                                    break
-                            if ok:
-                                e = s0 + 2 * S * nb      # the path cell the meander lands back on
-                                if cells and cells[-1] == int(p[e]):
-                                    hit = (s0, e, cells)
-                                    break
-                        if hit:
-                            break
-                    if hit is None:
-                        continue
-                    s0, e, cells = hit
-                    nc = np.asarray(cells[:-1], np.int64)
-                    paths[q] = np.concatenate([p[:s0 + 1], nc, p[e:]])
-                    nk = necks[q]
-                    necks[q] = np.concatenate([nk[:s0 + 1], np.zeros(nc.size, bool), nk[e:]])
-                    own.update(int(c) for c in nc)
-                    added += 2.0 * A * nb * step
-                    done = True
-                    break
-                if done:
-                    break
-            if not done:
-                break
-        x.paths, x.necks = paths, necks
-        self._mark(x)
-        fl = self.pair_faults(a)
-        clean = not fl and not any(c.size for c in self._conflicts(x))
-        if os.environ.get("PAIR_DEBUG"):
-            cf = [c for c in self._conflicts(x) if c.size]
-            self.log("      tune %s: added %.2f mm, faults %s, conflicts %d (before %d) at %s" % (
-                x.name, added, fl, sum(c.size for c in cf), c_before,
-                [self._where_cell(int(c[0])) for c in cf][:3]))
-        if not clean:
-            self._unmark(x)
-            x.paths, x.necks = saved
-            self._mark(x)
-            return False
-        self.log("  pair %s/%s: skew %.1f mm over %.1f -- %s meandered %.1f mm" % (
-            a.name, a.mate.name, skew, sk, x.name, added))
-        return True
-
-    def _displace(self, a, b, state, pf):
-        saved = {n: (n.paths, n.necks, n.failed) for n in self.nets}
-        # ⚠ EVERY PAIR ALREADY TO THE RULES IS HELD TOO (optical C102 +0.12/+0.48,
-        # 2026-11-10): HUB_PHY was laid to the rules and then USB_HS's displacement
-        # re-negotiated it with everything else and faulted it again.
-        lock = {a, b}
-        for x in self.nets:
-            if (x.mate is not None and x.partner is None and x.group is not None and x not in lock
-                    and not x.failed and not x.mate.failed and not self.pair_faults(x)):
-                lock |= {x, x.mate}
-        # ⚠ THE PAIR'S OWN FLAGS ARE NOT COUNTED (optical, 2026-11-09): the last attempt
-        # tried may have found no path and left a rail marked failed, so "open before"
-        # counted 1, and a displacement that left LED_ROW open passed as no worse.
-        fail0 = self._open_w(lock)
-        for x in (a, b):
-            self._unmark(x)
-        for x in (a, b):
-            x.paths, x.necks, x.failed, x.relaxed, x.force_layers = state[x]
-            self._mark(x)
-        todo = [n for n in self.nets if n not in lock and not n.failed and self._conflicts(n)]
-        # ⚠ A WIDE NET DOES NOT SEE A VIA IN ITS KEEP-OUT (optical ONX03, V24_IN by U10,
-        # 2026-11-10): the pair's via sat in V24_IN's via keep-out, but a via stamps the
-        # track grid at the reference width, so V24_IN's own cells showed no conflict and
-        # it was never re-routed -- the pair kept one shared cell and was put back. Every
-        # net whose keep-out covers a cell the pair shares is moved too.
-        todo += [o for o in self._covering([a, b]) if o not in lock and o not in todo and not o.failed]
-        # ⚠ A PAIR'S RE-NEGOTIATION GETS PAIR_RENEG_S, NOT THE ROUND'S 600 (output_board mL2,
-        # 2026-11-14, three router-alone runs): the one that succeeded (GADGET) took 31-33 s;
-        # every one past 100 s was put back -- 200-370 s each, ending 9-102 nets open --
-        # and together they were ~500 s of a 1657-2115 s route.
-        left, _ = self._rounds(todo, pf, 12, self.PAIR_RENEG_S, locked=lock)
-        fail1 = self._open_w(lock, left)
-        if self.TUNE and fail1 <= fail0 and self._skew_only(self.pair_faults(a)):
-            self._tune(a)                  # the rest moved: meander the short rail in the room left
-        # ⚠ AND THE PAIR ITSELF SHARES NOTHING (optical ONX03, 2026-11-10): the check was
-        # opens and pair rules only, so a pair still in a locked or wide net's keep-out
-        # passed with a short in it.
-        clear = not any(c.size for x in (a, b) for c in self._conflicts(x))
-        if fail1 <= fail0 and not self.pair_faults(a) and clear:
-            self._rip(left)
-            return True
-        self.log("  pair %s/%s: re-negotiating round it left %d net(s) open (was %d) -- put back; open: %s"
-                 % (a.name, b.name, fail1, fail0, ", ".join(sorted(
-                     {n.name for n in left} | {n.name for n in self.nets if n.failed and n not in lock}))))
-        for n in self.nets:
-            self._unmark(n)
-        for n in self.nets:
-            n.paths, n.necks, n.failed = saved[n]
-            self._mark(n)
-        return False
 
     # ----------------------------------------------------------------- pour islands
     FILL_MIN_W = 0.2                 # the refill's thinnest copper: narrower necks are cut
@@ -2602,121 +1595,6 @@ class Router(CoupledMixin):
             n.paths, n.necks, n.failed = saved[n]
             self._mark(n)
         return False
-
-    def _pair_try(self, pf, first, second, relax, layers, offrun_mult, refine, via_mult=1.0,
-                  coupled=False):
-        """Lay a pair afresh (everything else held): first, then second, then (refine)
-        first again against second -- coupled: in lanes round the pair's centreline
-        (coupled.py). (shared cells, pair faults), or None if a rail fails."""
-        if coupled is True:
-            # the pin pairs the pair may use, best first (coupled._choose_ends).
-            # ⚠ THE FIRST THAT LAYS IS NOT THE ONE THAT LAYS TO THE RULES (optical USB at
-            # U10, 2026-11-10): on 11 of the series' 109 placements C112 stood 1 mm east of
-            # the clamp's east pins (6 / 4), and the first choice -- in by the east pins, out
-            # by the west -- had no room for the centreline to leave them: it started on
-            # DM's pad, DP's lane could not reach pin 6, and DP dived under DM to pin 1
-            # (layers, vias). That lay was kept because it laid; the other pin pairs were
-            # never tried, and the pair finished 30-40 mm apart. Every choice is laid; the
-            # fewest faults win, then the fewest shared cells; a clean one stops the search.
-            # Series gate: uncoupled 554.7 -> 386.6 mm, 28 boards closer, 9 a little further.
-            # ⚠ AND THE MOST COUPLED, NOT THE LEAST IN OTHERS' WAY (the 9, 2026-11-10): ranked
-            # by shared cells second, the choice through 19 cells beat a more coupled one
-            # through 41 -- but _displace moves the rest for either, and the finish holds
-            # lays most coupled first. Faults, then mm uncoupled, then shared cells: 386.6 ->
-            # 346.9 mm, no board further than before the choices were all laid.
-            best = None
-            self._ends_left = True
-            for k in range(self.COUPLE_ENDS):
-                got = self._pair_try(pf, first, second, relax, layers, offrun_mult, refine,
-                                     via_mult, coupled=k + 1)
-                left = self._ends_left
-                if got is not None:
-                    unc = round(self._uncoupled(first), 1) if self._pair_spec(first) is not None else 0.0
-                    key = (len(got[1]), unc, got[0])
-                    if best is None or key < best[0]:
-                        best = (key, got, {x: (x.paths, x.necks, x.failed) for x in (first, second)})
-                    if (key[0], key[2]) == (0, 0) or not self.COUPLE_ENDS_ALL:
-                        break
-                if not left:
-                    break
-            if best is None:
-                return None
-            for x in (first, second):
-                self._unmark(x)
-            for x in (first, second):
-                x.paths, x.necks, x.failed = best[2][x]
-                if x.paths and not x.failed:
-                    self._mark(x)
-            return best[1]
-        for x in (first, second):
-            self._unmark(x)
-            x.paths, x.necks, x.failed = [], [], False
-            x.relaxed, x.force_layers = relax, layers
-        if coupled:
-            mid = self._midline(first, second, pf, int(coupled) - 1)
-            if mid is None:
-                if os.environ.get("PAIR_DEBUG"):
-                    self.log("      coupled: no centreline (ends choice %d)" % coupled)
-                return None
-            self._set_lanes(first, second, mid)
-        old = self.OFFRUN_COST
-        self.OFFRUN_COST = old * offrun_mult
-        vold = {x: x.via_mult for x in (first, second)}
-        for x in (first, second):
-            x.via_mult = vold[x] * via_mult
-        self._pair_wall = self.PAIR_WALL
-        try:
-            for x in (first, second) + ((first,) if refine else ()):
-                self._unmark(x)
-                x.relaxed = relax
-                p = self._route_net(x, pf)
-                # ⚠ A LANE CUT BY FIXED COPPER IS WIDENED, ONCE (optical ONX03, USB_DM at
-                # U10, 2026-11-10): the DM strip ran west from its clamp pad straight into a
-                # GND stitch beside it, and the room south of the pad -- the way an engineer
-                # leaves it -- lay outside the lane: every coupled try "found no way in its
-                # lane" and the pair was kept as negotiated, 20 mm apart. The rail tries
-                # again with its lane grown by LANE_GROW; the mate is still a wall.
-                if (p is None and coupled and self.LANE_GROW > 0 and getattr(self, "_lanes", None)
-                        and x.name in self._lanes):
-                    from scipy.ndimage import distance_transform_edt
-                    li0, lj0, ln_, bd_, vl_ = self._lanes[x.name]
-                    g = self.LANE_GROW / self.m.pitch
-                    ln2 = np.stack([distance_transform_edt(~ln_[k]) <= g if ln_[k].any() else ln_[k]
-                                    for k in range(ln_.shape[0])])
-                    vl2 = distance_transform_edt(~vl_) <= g if vl_.any() else vl_
-                    self._lanes[x.name] = (li0, lj0, ln2, bd_, vl2)
-                    p = self._route_net(x, pf)
-                    if p is not None and os.environ.get("PAIR_DEBUG"):
-                        self.log("      coupled: %s laid in its lane widened by %.1f mm"
-                                 % (x.name, self.LANE_GROW))
-                if p is None:
-                    if coupled and os.environ.get("PAIR_DEBUG"):
-                        self.log("      coupled: %s found no way in its lane (sides %s)" % (
-                            x.name, getattr(self, "_lane_sides", None)))
-                    x.paths, x.necks, x.failed = [], [], True
-                    return None
-                x.paths, x.failed = p, False
-                self._mark(x)
-        finally:
-            self._pair_wall = False
-            self._lanes = None
-            self.OFFRUN_COST = old
-            for x in (first, second):
-                x.via_mult = vold[x]
-        sh = sum(int(c.size) for x in (first, second) for c in self._conflicts(x))
-        # ⚠ THE RAILS' OWN OVERLAP IS COUNTED APART (optical, 2026-11-09): "fewest shared
-        # cells" lumped the rails sharing with EACH OTHER in with sharing other nets', and
-        # _displace -- which holds the pair and moves the rest -- can never undo the first:
-        # USB_DP and USB_DM were written 0.33 mm into each other, a post-route pass took
-        # DP up, close_last closed it the long way and the skew failed. An attempt whose
-        # rails overlap is no attempt at all.
-        self._unmark(second)
-        alone = sum(int(c.size) for c in self._conflicts(first))
-        self._mark(second)
-        mutual = sum(int(c.size) for c in self._conflicts(first)) - alone
-        if mutual > 0:
-            return None
-        return sh, self.pair_faults(first)
 
     def _where(self, x):
         """ " (first at x,y on layer, beside nets)" for a net's first shared cell."""
@@ -3266,9 +2144,9 @@ class Router(CoupledMixin):
 
     # ----------------------------------------------------------------- the loop
     # ⚠ THE BUDGET WAS PER CALL, NOT PER RUN (output_board mF, 2026-11-13): run() handed
-    # _rounds its budget_s and checked it between rounds only, then the pair finish and the
+    # _rounds its budget_s and checked it between rounds only, then the pair finish (since removed) and the
     # repairs each called _rounds again with a fresh 600 s of their own. A 300 s replay of
-    # mF's placement: main rounds 406 s, then 602 + 378 + ... in _finish_pairs -- the
+    # mF's placement: main rounds 406 s, then 602 + 378 + ... in that finish -- the
     # placement score's 900 s became 3017 s and the flow's timeout. ONE deadline per run():
     # the main negotiation gets budget_s, everything after it shares at most one more, and
     # every _rounds call stops at the deadline (between nets, not only between rounds).
@@ -3296,14 +2174,6 @@ class Router(CoupledMixin):
         todo = self._priority_repair(todo, pf)
         self.frozen_audit("after priority repair")
         self._rip(todo)
-        if os.environ.get("OWNROUTE_SNAPSHOT"):        # pair-finish development: replay from here
-            import pickle
-            with open(os.environ["OWNROUTE_SNAPSHOT"], "wb") as fh:
-                pickle.dump({"pf": pf, "nets": {n.name: (n.paths, n.necks, n.failed, n.relaxed)
-                                                for n in self.nets}}, fh)
-        self._finish_pairs()
-        self._fallback_pairs()
-        self.frozen_audit("after the pair finish")
         if os.environ.get("OWNROUTE_SNAPSHOT_ISLANDS"):  # island-pass development (replay_islands.py)
             import pickle
             with open(os.environ["OWNROUTE_SNAPSHOT_ISLANDS"], "wb") as fh:
@@ -3424,13 +2294,12 @@ class Router(CoupledMixin):
 
     def _no_shorts(self):
         """⚠ NOTHING LEAVES SHARING (output_board mK finish, 2026-11-13): _rip runs after the
-        negotiation, but the pair finish and the island pass after it lay copper of their
-        own; the FLASH pair finish ran past the run's deadline, was "kept as negotiated",
-        and its FLASH_DM sat 0.055 mm from a re-routed VIN_BRAIN join on F.Cu -- a signal
+        negotiation, but the stages after it (the island pass) lay copper of their own;
+        FLASH_DM sat 0.055 mm from a re-routed VIN_BRAIN join on F.Cu -- a signal
         shorted to a 10 A rail, written to the board and only caught by the post-route's
         short rip. A legal board with a net open beats a short: whatever still shares
         after the last stage comes out, one net at a time (a plane net's shared joins
-        first, then signals), re-checked after each so only one side of a pair goes."""
+        first, then signals), re-checked after each so only one side of a clash goes."""
         done = set()
         for _ in range(2 * len(self.nets) + 2):
             sharing = [n for n in self.nets if not n.failed and n.paths
@@ -3540,7 +2409,6 @@ class Router(CoupledMixin):
         return [n for n in self.nets if n.failed or any(c.size for c in self._conflicts(n))]
 
     PRIO_WALL = True
-    LANE_GROW = 1.0                  # a coupled rail with no way in its lane tries once more in it grown by this
 
     def _wall_repair(self, lift, pf):
         """⚠ NETS STUCK ON EACH OTHER ARE WALLS TO EACH OTHER, AND THE REST MOVE (optical
@@ -3638,7 +2506,7 @@ class Router(CoupledMixin):
         sharing paths leaves k + 1 pieces of legal copper, k opens -- what the plane case
         counts. Its declared copper (net.fixed, the first paths) is never taken."""
         nfix = len(net.fixed) if net.fixed else 0
-        # (no path-count test for a tree: merge circles and chain legs make one path join
+        # (no path-count test for a tree: a merge circle makes one path join
         # several pieces, so paths != pieces - 1 on exactly the big nets this is for --
         # _tree_open counts what a rip leaves by connectivity instead)
         tree = (self.TREE_PARTIAL and not net.plane and not net.failed
@@ -3779,28 +2647,13 @@ class Router(CoupledMixin):
                 continue
             # ⚠ THE LIST IS STALE BY THE TIME IT GETS HERE (brain_board mV33c, 2026-11-18):
             # +3V3D (94 paths) and +5V_CM5 (14) were handed to _rip as sharing, but at the rip
-            # NONE of their paths shared space -- the pair finish and repairs after the rounds
+            # NONE of their paths shared space -- the repairs after the rounds
             # had moved the others away. Ripped anyway: 87 + 15 pads open for no conflict.
             # Re-read now; a net none of whose copper shares space keeps it.
             if (self.RIP_RECHECK and not net.failed and not net.plane and net.paths
                     and not any(p.size and (self._shared(net, p).size or self._via_shares(p))
                                 for p in net.paths)):
                 self.log("  %s: listed as sharing, but none of its copper shares space now -- kept"
-                         % net.name)
-                continue
-            # ⚠ ...AND A PAIR RAIL MEETING ONLY ITS MATE AT ITS OWN LANDS IS THE PAIR FINISH'S
-            # (brain_board mV42a, 2026-11-18): MCU_DP "still shares space beside MCU_DM" at
-            # (116.13, 104.75), 0.8 mm off U1.123 -- the fan-out the negotiation already let
-            # them share (MATE_LAND_MM) -- ripped here, BEFORE _finish_pairs could lay that
-            # fan-out coupled; MCU, FLASH, HUBU and GADGET rails all went this way. With
-            # ROUTER_RIP_MATE_LAND=1 such a rail is kept for the pair finish; _no_shorts still
-            # takes out whatever shares after it.
-            if (self.RIP_MATE_LAND and self.MATE_LAND_MM > 0 and not net.failed and not net.plane
-                    and net.paths and (net.mate is not None or net.partner is not None)
-                    and not any(p.size and self._via_shares(p) for p in net.paths)
-                    and not any(p.size and self._drop_mate_land(net, self._shared(net, p)).size
-                                for p in net.paths)):
-                self.log("  %s: shares only with its mate at its own lands -- kept for the pair finish"
                          % net.name)
                 continue
             if not net.failed:
@@ -3874,8 +2727,6 @@ class Router(CoupledMixin):
                 bad_q = set()
                 for q, path in enumerate(net.paths):
                     c = self._shared(net, path, q)
-                    if c.size and self.MATE_LAND_MM > 0:
-                        c = self._drop_mate_land(net, c)
                     if c.size:
                         self.hist[c] += hf
                         shared = True

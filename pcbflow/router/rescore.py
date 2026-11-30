@@ -4,8 +4,8 @@ A refinement candidate moves a few parts of a board that has already been routed
 parent). Every net whose pads did not move, and whose parent copper is still legal against
 the candidate's pads, starts from that copper; only the rest is routed, and the
 negotiation then re-routes whatever they collide with -- the "plus whatever the
-negotiation drags in" of the plan. The finishing stages (pairs, pour islands) look only at
-nets that changed.
+negotiation drags in" of the plan. The finishing stage (pour islands) looks only at nets
+that changed.
 
     save(r, path)                        after a full Router.run: the routed board, by net
     snapshot(r)                          the same, in memory
@@ -50,8 +50,7 @@ def snapshot(r):
                            faulted=bool(n.mate is not None and not n.failed and (r.pair_faults(n) or ())))
     return {"H": r.H, "W": r.W, "L": r.L, "nets": out,
             "hist": r.hist.copy(), "hist_v": r.hist_v.copy(),
-            "pf": float(getattr(r, "_pf_last", 1.0)),
-            "fallback_wins": list(getattr(r, "fallback_wins", []) or [])}
+            "pf": float(getattr(r, "_pf_last", 1.0))}
 
 
 def _legal(r, net, paths, necks):
@@ -104,7 +103,7 @@ def delta_run(r, parent, iters=40, pf0=None, budget_s=900, log=None):
     log = log or (lambda s: None)
     t0 = time.time()
     # ONE deadline for the whole change, as Router.run has (negotiate.DEADLINE_MUL): without
-    # it the pair finish and the repairs after the rounds each ran unbounded
+    # it the repairs after the rounds ran unbounded
     # ⚠ ON THE ROUTER'S OWN CLOCK (rob_close, 2026-11-14): negotiate checks the deadline
     # against _clock (process CPU time since the load-independence change); set from
     # time.time() it was ~1.7e9 s away, and the 300 s close pass ran 2241 s
@@ -176,7 +175,7 @@ def delta_run(r, parent, iters=40, pf0=None, budget_s=900, log=None):
     r.frozen_audit("close pass, after the rounds")
     todo = r._priority_repair(todo, pf)
     r._rip(todo)
-    # the finish looks at what changed: a pair kept whole from the parent is as it was
+    # the island pass looks at what changed
     moved = set(changed) | {n for n in r.nets if n.failed}
     for n in r.nets:
         if n in kept and n.paths and parent["nets"][n.name]["paths"]:
@@ -186,10 +185,8 @@ def delta_run(r, parent, iters=40, pf0=None, budget_s=900, log=None):
                 moved.add(n)
     r._only = moved | {n.mate for n in moved if n.mate is not None}
     try:
-        r._finish_pairs()
-        r._fallback_pairs()
         r._pour_islands()
-        r.frozen_audit("close pass, after the finish and island pass")
+        r.frozen_audit("close pass, after the island pass")
         r._no_shorts()
     finally:
         r._only = None
@@ -252,7 +249,6 @@ def restore(stem, snap, quiet=False):
     r.hist[:] = snap["hist"]
     r.hist_v[:] = snap["hist_v"]
     r._pf_last = snap["pf"]
-    r.fallback_wins = list(snap.get("fallback_wins", []))
     return m, r, nets
 
 

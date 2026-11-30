@@ -2,7 +2,7 @@
 
     py -3.12 -m router.quick <stem> [k]        # prints one JSON line
 
-k rounds (default 1) of the main negotiation, no global plan, no rip / pair finish. What it
+k rounds (default 1) of the main negotiation, no global plan, no rip. What it
 can tell (optical, 2026-11-09 and 11-14): a move that leaves a net with NO PATH, or that makes
 several nets newly share space in round 1, is broken -- 0 false alarms on 23 placements. What
 it CANNOT tell: which of two working placements routes better (12 deterministic optical

@@ -11,6 +11,10 @@ Nothing here replaces the existing chain. The output of every step below is the 
 layout's gates, the router, close_last and verify exactly as a hand-placed one does, and
 any part can still be pinned by hand.
 
+Pairs are routed as plain partnered nets and judged by verify.py; fix a failing pair by hand
+with `pcbflow/lay.py` (ROUTER.md, Model). In the tables below, `uncoupled` dates from when
+the router laid pairs coupled: the score's `uncoupled` is now always 0.
+
 ## Writing intent for a new board (start here)
 
 One command runs a board end to end:
@@ -191,11 +195,6 @@ What is left, and where it belongs:
   * **output_panel PI:** the In2 stub was J2's own flip merge, now laid since the socket
     is turned. verify centres the merge exclusion on the pair's pads on the connector, not
     the footprint origin. All 7 groups pass; the shipped boards still verify 0.
-  * **optical USB_HS:** both rails dived to B.Cu beside U10 in every route. The router's
-    `_pin_pairs` paired each D+ pad with its single nearest D- pad. On a USB-C row
-    (B7 A6 A7 B6), A6 ties at 0.5 mm with A7 and B7, so B6/B7, the one combination
-    uncrossed against U10, was never offered. Every same-facing partner within reach is
-    now offered and `_choose_ends` ranks them. A3 USB_HS passes.
 
 | optical auto, folded | unconnected | violations | quality FAIL |
 |---|---|---|---|

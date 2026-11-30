@@ -103,6 +103,7 @@ Millimetres, **board-centred, +Y up** (the CAD's frame — `layout.py` flips to 
 | `pin_escapes` | `("U1.27", …)` fine-pitch pins given a stub + via before routing |
 | `edge_escape` | `("J5",)` board-edge headers whose edge-side row is fanned round the other row's ends |
 | `match` | length-matched groups for `verify.py`: `{"name", "nets", "max_skew_mm", "same_layer", "max_vias", "why"}` |
+| `diff_pairs` | declared differential pairs: `{"nets": [dp, dm], "chain": [refs], …}`. A pair -- one of these, or a two-net `match` group with `same_layer` -- is routed as two plain partnered nets and judged by `verify.py`; fix a failing pair by hand with `pcbflow/lay.py` |
 | `router_passes`, `finish_rounds` | autorouter passes (10) and route-retry rounds (1). Raise only with evidence |
 | `refs_on_fab`, `ref_pos` | move designators to F.Fab on a dense board; or place one by hand |
 | `strip_silk` | ref prefixes of parts no ink may come near (optical sensors) |
@@ -120,8 +121,7 @@ Millimetres, **board-centred, +Y up** (the CAD's frame — `layout.py` flips to 
 | `order_options` | `{key: text}` extra order-form settings for this board's `ORDER.txt` |
 | `qty_per_instrument` | how many the product uses (for totals) |
 
-`layout.py` reads a few more, each documented where it is used (`diff_pairs`,
-`local_nets`, `corridors`, `via_keepouts`, `slug_max`, `land_resize`, `post_route_*`,
+`layout.py` reads a few more, each documented where it is used (`local_nets`, `corridors`, `via_keepouts`, `slug_max`, `land_resize`, `post_route_*`,
 `repair_tracks`/`repair_vias`, `stitch_exceptions`), and `route.py` reads
 `router_via_keepouts` (board-local `[x0, y0, x1, y1]` boxes the ROUTER may not put a via in;
 `via_keepouts` fences only the stitcher). Reach for those only when a route shows you need one.
