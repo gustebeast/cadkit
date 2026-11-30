@@ -44,7 +44,6 @@ ALLOW = {
     ("layout.py", "_anchor_on_courtyard"): "footprints, not copper",
     ("layout.py", "_anchor_on_pads"): "footprints, not copper",
     ("layout.py", "build"): "footprints, not copper",
-    ("layout.py", "_diff_pairs"): "layout time: declared pair copper, before the route and the baseline",
     ("layout.py", "_local_nets"): "layout time, before the bands' baseline",
     ("layout.py", "_pour_pad_vias"): "layout time: a band's own barrels, on the band's net",
     ("layout.py", "_spill_vias"): "layout time: a lobe's own barrels and legs, on the band's net",

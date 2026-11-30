@@ -597,17 +597,16 @@ def route(stem, passes=None, timeout=14400, incremental=False, dsn_only=False):
     # all 223 pre-laid segments are advisory. For the GND stitches and the local nets
     # that is fine and arguably the point; they were measured as a help, not a promise.
     #
-    # FOR A COUPLED PAIR IT DEFEATS THE ENTIRE ROUTINE THAT LAID IT. _diff_pairs exists
-    # because freerouting has no concept of a differential pair and routes D+ and D- as
-    # two independent nets; it builds both rails by offsetting ONE centreline so they
-    # cannot diverge. Measured on 2026-09-17, the generator handed over
+    # FOR A DECLARED PAIR IT UNDOES THE LAY. Pairs are laid by hand (declared copper,
+    # notes["tracks"] / ["vias"]) because freerouting has no concept of a differential
+    # pair and routes D+ and D- as two independent nets. Measured on 2026-09-17, the
+    # generator handed over
     #     DP 11.62 mm / 8 segments / 0 vias      DM 11.80 mm / 8 segments / 0 vias
     # -- matched to 0.18 mm, same shape -- and freerouting gave back
     #     DP 12.78 mm / 7 segments / 1 via       DM 15.44 mm / 12 segments / 0 vias
     # which is 2.66 mm of mismatch, different segment counts, and a via on one rail
-    # only. That is not a pair. It is the exact defect the docstring of _diff_pairs
-    # opens by describing, reintroduced one step downstream, and nothing downstream
-    # could see it: DRC checks copper against the netlist and both nets were connected.
+    # only. That is not a pair, and nothing downstream could see it: DRC checks copper
+    # against the netlist and both nets were connected.
     #
     # `(type fix)` is freerouting's "do not touch" -- its FixedState has UNFIXED,
     # SHOVE_FIXED, USER_FIXED and SYSTEM_FIXED, and only the last two survive a rip-up
@@ -623,9 +622,8 @@ def route(stem, passes=None, timeout=14400, incremental=False, dsn_only=False):
     for spec in (notes or {}).get("diff_pairs", ()):
         frozen.update(spec.get("nets", ()))
     # ...AND ANY NET THE BOARD DECLARES FROZEN OUTRIGHT (2026-09-30). `diff_pairs` freezes
-    # what layout._diff_pairs LAID; this freezes copper the board file supplies itself as
-    # notes["tracks"]/["vias"]. It exists for pairs _diff_pairs cannot escape (a QFN fan-out,
-    # a USB-C with its rows along Y): output_panel's THRU and HUB_DN1 were routed one
+    # the declared pairs; this freezes any other net whose copper the board file supplies
+    # itself as notes["tracks"]/["vias"]: output_panel's THRU and HUB_DN1 were routed one
     # conductor at a time, and six placement changes in a row split one or both across
     # layers. Their copper is lifted from the one clean board and pinned here instead.
     frozen.update((notes or {}).get("frozen_nets", ()))
@@ -667,7 +665,7 @@ def route(stem, passes=None, timeout=14400, incremental=False, dsn_only=False):
     if frozen and not _fix.n:
         raise SystemExit(
             "no pre-laid wiring found for the declared differential pair(s) %s -- the "
-            "pair is supposed to be generated before the router sees it, so either it "
+            "pair is supposed to be laid (by hand, as declared copper) before the router sees it, so either it "
             "was not laid or the DSN's wire syntax has changed. Routing on would hand "
             "the pair to freerouting, which does not know it is one."
             % ", ".join(sorted(pair_nets)))
