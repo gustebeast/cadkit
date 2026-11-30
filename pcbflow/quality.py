@@ -3925,6 +3925,11 @@ def _ev_m12(ctx):
     if d is None:
         return [], None, why
     finds = []
+    # quality.sourced = {code: how it is bought}: a part the fab's shelf does not hold, bought
+    # ahead through the fab (global sourcing, pre-order) into the buyer's own stock. The shelf
+    # count says nothing about it, so a short shelf is not a finding -- it is a line a person
+    # confirms. A code NOT named there is still a finding when the shelf is short.
+    sourced, ahead = dict(ctx.q.get("sourced") or {}), []
     for r in d["rows"]:
         if not r.get("code"):
             continue                    # an uncoded row is fab_package's refusal, not this one's
@@ -3935,6 +3940,9 @@ def _ev_m12(ctx):
             finds.append("%s is ordered as %s, which the catalogue lists as %s"
                          % (",".join(r["refs"][:3]), r["code"], r.get("model")))
         if (r.get("stock") or 0) < r["need"]:
+            if r["code"] in sourced:    # bought ahead into the buyer's own stock at the fab
+                ahead.append("%d x %s (%s): %s" % (r["need"], r["code"], r["value"], sourced[r["code"]]))
+                continue
             finds.append("%s (%s): %s in stock, %d needed for %d build(s)"
                          % (r["code"], r["value"], r.get("stock"), r["need"], d["builds"]))
     man, same = _manifest(ctx)
@@ -3944,6 +3952,9 @@ def _ev_m12(ctx):
     elif man.get("rotation_unchecked"):
         residual = ("in the fab's placement preview: %s (ROTATION-CHECK.txt 'not corrected')"
                     % ", ".join(man["rotation_unchecked"]))
+    if ahead:                           # the shelf cannot show it, so a person confirms it
+        residual = "; ".join(x for x in (residual, "in the buyer's own parts stock at the fab before "
+                                         "the order is placed: " + "; ".join(ahead)) if x)
     auto = ("%d rows read on %s: every code is the part named, in stock for %d build(s); "
             "every placement's rotation measured against the fab's footprint; order-form "
             "settings in ORDER.txt" % (len(d["rows"]), d["checked"], d["builds"]))
@@ -3978,7 +3989,7 @@ def _ev_m42(ctx):
         return [], None, why
     finds = []
     for r in d["rows"]:
-        if r.get("code") and r.get("buyable") is False:
+        if r.get("code") and r.get("buyable") is False and r["code"] not in (ctx.q.get("sourced") or {}):
             finds.append("%s %s: the fab no longer sells it (%s)"
                          % (r["code"], r["value"], r.get("no_buy") or "not buyable"))
     alts = ctx.q.get("alternates") or {}

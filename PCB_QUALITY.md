@@ -1162,7 +1162,10 @@ access the bring-up will need.
   *The pass answers* (`order_check.py` on order day, then `quality.py`): every code is the
   part it names (tokens of the part number in the catalogue's model) and in stock for the
   builds ordered; every rotation was measured by `fab_frames`; ORDER.txt carries the
-  order-form settings. A wrong code or short stock is a FAIL. *Left for a person:* the
+  order-form settings. A wrong code or short stock is a FAIL -- except a code named in
+  `quality.sourced` ({code: how it is bought}: bought ahead through the fab into the buyer's own
+  stock, which the shelf count cannot show), which becomes a line for a person: that many are
+  in the buyer's stock before the order is placed. *Left for a person:* the
   parts in ROTATION-CHECK.txt's "not corrected" list, looked at in the fab's preview --
   with that list empty the rule signs itself.
 - **M13 — Switching regulators are laid out as the datasheet draws them.** The input
