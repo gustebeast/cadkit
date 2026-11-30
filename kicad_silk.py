@@ -252,12 +252,59 @@ def _bleed_texts(board):
     return out
 
 
+def _is_rim(d):
+    """Is this board drawing an ink-bleed rim? A filled, zero-width silk polygon that is a
+    ring a few hundredths of a millimetre wide: its area is tiny beside its perimeter. A
+    logo or any other filled silk polygon is not (its area is of the order of its box)."""
+    if (d.GetClass() != "PCB_SHAPE" or d.GetLayer() not in (pcbnew.F_SilkS, pcbnew.B_SilkS)
+            or d.GetShape() != pcbnew.SHAPE_T_POLY or d.GetWidth() != 0 or not d.IsSolidFill()):
+        return False
+    ps = d.GetPolyShape()
+    edge = sum(ps.Outline(i).Length() for i in range(ps.OutlineCount()))
+    return edge > 0 and ps.Area() <= edge * MM(0.05)
+
+
 def old_bleed(board):
-    """The last run's bleed: (its groups, their polygons). Removed with the last run's
-    texts, AFTER the new ones are laid -- removing a drawing mid-run hands it back across
+    """The uuids of every bleed polygon on the board before this run lays its own: the
+    members of the last run's groups AND any rim left outside a group.
+
+    ⚠ BY UUID, AND THE ORPHANS TOO (brain_board kept v6, 2026-11-30). The last run's
+    polygons used to be held as the group's item proxies and removed through them at the
+    end of the run; some came out of their group and stayed on the board. KiCad then
+    wrote a file with each such rim twice -- once loose, once in the new group -- and
+    dropped the grouped copy at the next plain load-and-save, so every run left a few
+    hundred more loose rims, each still standing where its text used to be. They were
+    invisible until a part moved under one: eleven failed A18 on D12's new pad."""
+    ids = {it.m_Uuid.AsString() for g in board.Groups()
+           if g.GetName().split(" ")[0] == BLEED_GROUP for it in g.GetItems()}
+    ids |= {d.m_Uuid.AsString() for d in board.GetDrawings()
+            if d.GetParentGroup() is None and _is_rim(d)}
+    return ids
+
+
+_DROPPED = []       # a removed item's proxy must outlive the board's next read (SWIG ownership)
+
+
+def drop_bleed(board, ids):
+    """Remove the bleed polygons named by old_bleed() and every bleed group left empty.
+    Called AFTER the new bleed is laid: removing a drawing mid-run hands it back across
     the SWIG boundary and the next read of the board raises on a SwigPyObject."""
-    groups = [g for g in board.Groups() if g.GetName().split(" ")[0] == BLEED_GROUP]
-    return groups, [it for g in groups for it in g.GetItems()]
+    for g in list(board.Groups()):
+        if g.GetName().split(" ")[0] != BLEED_GROUP:
+            continue
+        for it in list(g.GetItems()):
+            if it.m_Uuid.AsString() in ids:
+                g.RemoveItem(it)
+        if not list(g.GetItems()):
+            board.Remove(g)
+            _DROPPED.append(g)
+    n = 0
+    for d in list(board.GetDrawings()):
+        if d.m_Uuid.AsString() in ids:
+            board.Remove(d)
+            _DROPPED.append(d)
+            n += 1
+    return n
 
 
 def add_bleed(board, grow=INK_BLEED):
@@ -1055,7 +1102,7 @@ def silk(stem, rev=None, dark=(), labels=None, short=None, refs=None, way_words=
             if d.GetClass() == "PCB_SHAPE" and d.GetLayer() in (pcbnew.F_SilkS, pcbnew.B_SilkS)
             and d.GetShape() == pcbnew.SHAPE_T_CIRCLE and d.GetWidth() == 0
             and abs(d.GetRadius() - MM(MARK_D) // 2) <= 1]
-    bleed_groups, bleed_old = old_bleed(board)  # re-laid from the new labels at the end
+    bleed_old = old_bleed(board)            # re-laid from the new labels at the end
     dark = tuple(dark)
     _set_face(face, board)
     if reach:
@@ -1497,12 +1544,7 @@ def silk(stem, rev=None, dark=(), labels=None, short=None, refs=None, way_words=
 
     for d in old:                           # after every read; the save is next
         board.Remove(d)
-    for g in bleed_groups:                  # ...and the last run's bleed, with them
-        for it in list(g.GetItems()):
-            g.RemoveItem(it)
-        board.Remove(g)
-    for it in bleed_old:
-        board.Remove(it)
+    drop_bleed(board, bleed_old)            # ...and the last run's bleed, with them
     if FACE:
         bad = unverified_glyphs(board, FACE["glyphs"])
         if bad:

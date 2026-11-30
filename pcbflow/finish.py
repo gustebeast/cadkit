@@ -133,19 +133,13 @@ def _relay_bleed(board, pcbnew):
     spec = importlib.util.spec_from_file_location("kicad_silk", path)
     ks = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ks)
-    groups, old = ks.old_bleed(board)
-    if not groups:
+    widths = [g.GetName().split(" ")[1] for g in board.Groups()
+              if g.GetName().split(" ")[0] == ks.BLEED_GROUP and len(g.GetName().split(" ")) > 1]
+    if not widths:
         return
-    ks.add_bleed(board, float(groups[0].GetName().split(" ")[1]))
-    # removed AFTER the new ones are laid, as silk.py does (see kicad_silk.old_bleed)
-    for g in groups:
-        for it in list(g.GetItems()):
-            g.RemoveItem(it)
-        board.Remove(g)
-        _REMOVED.append(g)
-    for it in old:
-        board.Remove(it)
-        _REMOVED.append(it)
+    old = ks.old_bleed(board)
+    ks.add_bleed(board, float(widths[0]))
+    ks.drop_bleed(board, old)       # AFTER the new ones are laid, as silk.py does
 
 
 def _silkfit(stem):
