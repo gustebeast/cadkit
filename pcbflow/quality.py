@@ -630,7 +630,18 @@ def power_paths(ctx):
                     break
             else:
                 r = g.widest(p["from"], dst)
-                if r is None:
+                # ⚠ CONNECTIVITY IS THE GATE'S TOO, WHERE THE GATE FOUND COPPER (bronner 2026-11-29,
+                # brain_board kept v2). _Net is a graph of track ends, via centres and pad
+                # centres; it reported the HARD "no copper joins" on 13 paths of a board with
+                # 0 unconnected in KiCad's DRC and a gate PASS on every one of them (+3V3D
+                # U21.2 > U1.49: gate 0.52 mm). The gate rasterises the copper as fabbed and
+                # joins layers through the plated holes; copper of two nets never touches, so a
+                # join in that raster IS the net. A path the gate measured wider than zero is
+                # joined; what A1 loses there is its own DC drop, and the row says so.
+                gr0 = _gate_row(gate, net, p["from"], dst)
+                graph_miss = (r is None and gr0 is not None and gr0["verdict"] in ("PASS", "WARN", "FAIL")
+                              and float(gr0.get("width") or 0.0) > 0.0)
+                if r is None and not graph_miss:
                     out.append((subject, False, "no copper joins %s to %s on %s"
                                 % (p["from"], dst, net)))
                     continue
@@ -666,8 +677,10 @@ def power_paths(ctx):
                         width_txt += "; " + gr["where"]
                 # ...and the DROP: a path can be wide enough not to heat and still be long
                 # and thin enough to starve the load
-                ohm = g.resistance(p["from"], dst) or 0.0
-                drop_mv = (shared[dst] if shared else ohm * amps) * 1000.0
+                ohm = 0.0 if graph_miss else (g.resistance(p["from"], dst) or 0.0)
+                drop_mv = 0.0 if graph_miss else (shared[dst] if shared else ohm * amps) * 1000.0
+                if graph_miss:
+                    width_txt += "; joined by the gate's raster, not by A1's graph -- DC drop NOT computed"
                 limit_mv = p.get("max_drop_mv", ctx.q.get("max_drop_mv"))
                 if limit_mv is None:
                     volts = _rail_volts(net)
@@ -902,7 +915,15 @@ def _pin_roles(ctx):
 # ── shared: a resistor's ohms from its value text ────────────────────────────────────
 def _ohms(value):
     """"4.7k" / "4k7" / "5K1" / "600R" / "120" / "1M" -> ohms, or None."""
-    v = (value or "").strip().replace("Ω", "").replace("ohm", "").replace(" ", "")
+    raw = (value or "").strip().replace("Ω", "").replace("ohm", "")
+    v = raw.replace(" ", "")
+    # ⚠ THE VALUE TOKEN ONLY (bronner 2026-11-29): "2k67 1%" lost its space, failed the
+    # anchored 4k7 form on the "1%", and read as 2k -- so 2k67 and 2k74 were "the same value
+    # written two ways" (A11, brain_board R305 / R43). The first token is the value unless
+    # it is a bare number with its unit after a space ("4.7 k").
+    tok = re.split(r"[\s/]", raw, 1)[0] if raw else ""
+    if tok and not (re.fullmatch(r"\d+(?:\.\d+)?", tok) and re.match(r"[RrkKM]", v[len(tok):] or "")):
+        v = tok
     m = re.match(r"^(\d+)([RrkKmM])(\d+)$", v)                 # 4k7, 5K1, 0R5
     if m:
         num, unit = float("%s.%s" % (m.group(1), m.group(3))), m.group(2)
