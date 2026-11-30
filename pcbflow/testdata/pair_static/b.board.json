@@ -1,0 +1,37 @@
+{
+ "plane_layers": [],
+ "quality": {},
+ "match": [
+  {
+   "name": "USB",
+   "nets": [
+    "USB_DP",
+    "USB_DM"
+   ],
+   "same_layer": true,
+   "max_vias": 2,
+   "max_skew_mm": 8.3,
+   "run_layers": [
+    "F.Cu"
+   ]
+  }
+ ],
+ "diff_pairs": [
+  {
+   "nets": [
+    "HUB_DP",
+    "HUB_DM"
+   ],
+   "chain": [
+    "U1",
+    "U2"
+   ],
+   "gap": 0.2,
+   "width": 0.2,
+   "fallback": {
+    "tracks": [],
+    "vias": []
+   }
+  }
+ ]
+}
