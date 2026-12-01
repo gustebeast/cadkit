@@ -1124,6 +1124,19 @@
     const x = a[0] + t * dx - px, y = a[1] + t * dy - py;
     return [x * x + y * y, t];
   }
+  // how far in front of the camera a CAD-frame point lies, along the line of sight
+  const depthOf = (() => { const v = new THREE.Vector3(), f = new THREE.Vector3(); return p => {
+    v.copy(p).applyMatrix4(M.parts.matrixWorld).sub(camera.position);
+    return v.dot(camera.getWorldDirection(f)); }; })();
+  // the part of segment a-b in front of the near plane, as fractions t0..t1 along it (with the
+  // moved end, if one moved), or null when all of it is behind
+  function nearClip(a, b, da, db) {
+    const n = camera.near * 1.001;
+    if (da >= n && db >= n) return { t0: 0, t1: 1 };
+    if (da < n && db < n) return null;
+    const t = (n - da) / (db - da), cut = a.clone().lerp(b, t);
+    return da < n ? { t0: t, t1: 1, a: cut } : { t0: 0, t1: t, b: cut };
+  }
   // what the cursor means: a corner of the face under it, else one of its edges, else the face
   const SNAP_PT = 11, SNAP_EDGE = 8;
   function snapAt(cx, cy) {
@@ -1134,16 +1147,22 @@
     const fi = faceOfTri(G, hit.tri);
     let bestV = null, bestE = null;
     for (const ei of G.fe[fi]) {
-      const ent = edgeEntity(hit.part, ei), px = ent.pts.map(toPx);
+      const ent = edgeEntity(hit.part, ei), px = ent.pts.map(toPx), dep = ent.pts.map(depthOf);
       const closed = ent.kind === 'circle' && Math.abs(ent.sweep) > TAU - 1e-3;
       if (!closed) for (const k of [0, px.length - 1]) {
+        if (dep[k] <= camera.near) continue;                 // behind the eye: not on screen
         const d = Math.hypot(px[k][0] - cx, px[k][1] - cy);
         if (d < SNAP_PT && (!bestV || d < bestV.d)) bestV = { d, p: ent.pts[k] };
       }
       for (let i = 1; i < px.length; i++) {
-        const [d2, t] = segDist2(cx, cy, px[i - 1], px[i]);
+        // a segment running past the camera is cut at the near plane first: an end behind
+        // the eye projects to the wrong side of the screen, and the snap then only found the
+        // edge near its visible end (2026-12-01: a long deck edge beside a hole would not pick)
+        const s = nearClip(ent.pts[i - 1], ent.pts[i], dep[i - 1], dep[i]);
+        if (!s) continue;
+        const [d2, t] = segDist2(cx, cy, s.a ? toPx(s.a) : px[i - 1], s.b ? toPx(s.b) : px[i]);
         if (d2 < SNAP_EDGE * SNAP_EDGE && (!bestE || d2 < bestE.d2))
-          bestE = { d2, ent, at: ent.pts[i - 1].clone().lerp(ent.pts[i], t) };
+          bestE = { d2, ent, at: ent.pts[i - 1].clone().lerp(ent.pts[i], s.t0 + t * (s.t1 - s.t0)) };
       }
     }
     if (bestV) return { kind: 'point', p: bestV.p, part: hit.part, pick: bestV.p };
