@@ -502,6 +502,7 @@ def _place_cells_whole(parts, notes, rules, keep=()):
 
 
 BACK_ONLY = ("outline", "hole", "current")       # kinds that bind the back pass as they are
+HELD_KINDS = ("fixed", "pin", "panel")            # a part seated by the instrument: both passes see it
 GHOST = 0.02                                       # mm: a front SMD part's mark on the back grid
 THT_GROW = 0.3                                     # mm round a through pad, both sides
 
@@ -526,12 +527,12 @@ def _rule_refs(r):
     return out
 
 
-def _ghost(part):
+def _ghost(part, escape=True):
     """A front part as the BACK grid sees it: its pads (the nets' springs) and, for a through-
     hole part, its through pads as the obstacle -- they pierce the board. An SMD front part
     leaves only a GHOST-sized mark: the back face under it is free."""
     tht = [q for q in part["pads"] if q.get("tht")]
-    if not tht and len(part["pads"]) > IC_PADS:
+    if not tht and escape and len(part["pads"]) > IC_PADS:
         # ⚠ A FRONT IC'S ESCAPE BAND IS NOT FREE ON THE BACK (ob3, 2026-11-13): its decaps,
         # seated "at their pins" on the back, sat under U1's pad ring -- where its escape vias
         # go, and the router bans a via near ANY pad on any layer (52 open, from 50). Each pad
@@ -568,16 +569,36 @@ def _place_two_sided(parts, notes, rules, keep, back):
       * keeps every rule that names a back part (near / decap / apart / chain / rot) and
         every `tight` loop, so a back decap still goes under its pin.
     The parts are mirrored first (pi.mirror_back), so the back pass and every later check see
-    the geometry layout will build."""
+    the geometry layout will build.
+
+    ⚠ A BACK PART THE INSTRUMENT FIXES (optical_board, 2026-12-01: ten emitters under the board, each
+    shining up through a plated hole, and the ribbon header): `fixed` / `pin` / `panel` on a back
+    part reached the FRONT pass, which has no such part (KeyError), and never reached the back
+    pass, which read only `near`. Now a held back part is seated in both: the front pass sees it
+    as a ghost (its through pads block the front, its SMD lands do not -- escape=False: a back
+    connector's top face is free), the back pass gets its rule as written. `region` /
+    `in_region` reach the back pass too, and a mixed in_region is split by side instead of
+    dropped."""
     parts = pi.mirror_back(parts, back)
     bset = set(back)
     front = {r: p for r, p in parts.items() if r not in bset}
+    held_b = sorted({r["ref"] for r in rules if r["kind"] in HELD_KINDS and r.get("ref") in bset})
+    frontg = dict(front)
+    frontg.update({r: _ghost(parts[r], escape=False) for r in held_b})
     rf = []
     for r in rules:
         if r["kind"] == "side" and r.get("ref") in bset:
             continue
         if _rule_refs(r) & bset:
-            if r["kind"] in ("near", "decap", "apart", "chain", "rot", "group", "in_region"):
+            if r["kind"] in ("near", "decap", "apart", "chain", "rot", "group", "access", "mate"):
+                continue
+            if r["kind"] == "in_region":
+                keep_refs = [x for x in r.get("refs", ()) if x not in bset]
+                if keep_refs:
+                    rf.append(dict(r, refs=keep_refs))
+                continue
+            if r["kind"] in HELD_KINDS and r.get("ref") in bset:
+                rf.append(r)
                 continue
             r = dict(r)
             for f in ("refs", "others", "a", "b"):
@@ -586,7 +607,7 @@ def _place_two_sided(parts, notes, rules, keep, back):
         if r["kind"] in ("keepout", "height") and r.get("side") == "B":
             continue
         rf.append(r)
-    plF, logF, whyF = place(front, notes, rf, keep)
+    plF, logF, whyF = place(frontg, notes, rf, keep)
 
     P2 = {r: _ghost(p) for r, p in front.items()}
     P2.update({r: parts[r] for r in back})
@@ -594,8 +615,15 @@ def _place_two_sided(parts, notes, rules, keep, back):
                src="place_init two-sided") for r in sorted(front)]
     for r in rules:
         k = r["kind"]
-        if k in BACK_ONLY or k == "tight":
+        if k in BACK_ONLY or k == "tight" or k == "region":
             rb.append(r)
+        elif k in HELD_KINDS:
+            if r.get("ref") in bset:
+                rb.append(r)
+        elif k == "in_region":
+            keep_refs = [x for x in r.get("refs", ()) if x in bset]
+            if keep_refs:
+                rb.append(dict(r, refs=keep_refs))
         elif k in ("keepout", "height"):
             if r.get("side") == "B":
                 rb.append(r)
@@ -611,8 +639,8 @@ def _place_two_sided(parts, notes, rules, keep, back):
         elif _rule_refs(r) & bset and k in ("near", "decap", "chain", "rot"):
             rb.append(r)
     plB, logB, whyB = place(P2, notes, rb, ())
-    pl = dict(plF)
-    why = dict(whyF)
+    pl = {r: v for r, v in plF.items() if r not in bset}
+    why = {r: v for r, v in whyF.items() if r not in bset}
     for r in back:
         pl[r] = plB[r]
         why[r] = "BACK side: " + whyB.get(r, "")
@@ -2684,7 +2712,10 @@ def _fixed_overlaps(parts, pl, fixed, src):
     had NO ROOM -- reported as the 30 rules that bind U1, none of them the cause. Four
     routes were lost before a trace found it."""
     P = pi.Placed(parts, pl)
-    fx = sorted(r for r in fixed if r in pl and parts.get(r, {}).get("crtyd"))
+    # a ghost (the other face's part, _ghost) is a mark, not a courtyard: a back connector under
+    # front parts is two-sided placement working, not two holds in one place
+    fx = sorted(r for r in fixed if r in pl and parts.get(r, {}).get("crtyd")
+                and "crtyd_multi" not in parts[r])
     cy = {r: np.asarray(P.crtyd(r), float) for r in fx}
     box = {r: (c.min(axis=0), c.max(axis=0)) for r, c in cy.items()}
     out = []

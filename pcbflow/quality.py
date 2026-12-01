@@ -3519,6 +3519,13 @@ def connector_labels(ctx):
     # at a way names the way, and at way 1 it says which end way 1 is.
     own_ways = {r: {int(k): str(v) for k, v in w.items()}
                 for r, w in (ctx.notes.get("silk_ways") or {}).items()}
+    # `silk_bare` (kicad_silk): {ref: {"name": "STR3", "key": "MOTOR PLUG"}} -- a connector named by
+    # lettering the owner placed (`silk_fixed`) and whose ways are keyed ONCE for a row of
+    # identical plugs (connector_board, owner 2026-12-01). The name must be in ink on its own
+    # side within LABEL_REACH of its body; the key a block on that side, headed as declared,
+    # that numbers every way. The way-1 mark is still asked of each plug.
+    bare = ctx.notes.get("silk_bare") or {}
+    bare = bare if isinstance(bare, dict) else {}
     conns, nets = {}, {}
     for ref, fp in ctx.fps.items():
         if not (re.match(r"^J\d+$", ref) or ref in extra):
@@ -3593,7 +3600,11 @@ def connector_labels(ctx):
         ident = re.compile(r"^(\S) %s$" % re.escape(ref))
         legend = [m.group(1) for s, _c, _b in mine["texts"] + other["texts"]
                   for m in [ident.match(s)] if m]
-        if any(token.search(s) for s, _c, _b in mine["texts"]):
+        _bn = (bare.get(ref) or {}).get("name")
+        if _bn and any(s == _bn and _box_gap(_b, _body) <= LABEL_REACH for s, _c, _b in mine["texts"]):
+            out.append((ref, True, "%s is named %r on its own side (%s), beside it (silk_bare)"
+                        % (ref, _bn, face)))
+        elif any(token.search(s) for s, _c, _b in mine["texts"]):
             out.append((ref, True, "%s is named on its own side (%s)" % (ref, face)))
         elif any(s == i for i in legend for s, _c, _b in mine["texts"]):
             out.append((ref, True, "%s is named on its own side (%s) by its legend identifier"
@@ -3656,6 +3667,14 @@ def connector_labels(ctx):
                 marks.append(("dot", "", c))
         unnamed = sorted(set(ways) - set(worded))
         own_block, far_block = block(mine["texts"]), block(other["texts"])
+        _bk = (bare.get(ref) or {}).get("key")
+        if _bk and not own_block:
+            for s, c, _b in mine["texts"]:
+                lines = s.split(chr(10))
+                if len(lines) > 1 and lines[0].strip() == _bk:
+                    nums = {int(n) for ln in lines[1:] for n in re.findall(r"^(\d+) ", ln)}
+                    if set(ways) <= nums:
+                        own_block = (s, c)
         if not far_block:
             # ...or, on the other face of a through-hole row, a NUMBERED word at each
             # tail ("2 24V" in line with tail 2): the pinout in the one form that is
