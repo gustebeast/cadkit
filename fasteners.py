@@ -268,10 +268,11 @@ M4 = FastenerSpec(
     insert_pilot_d=6.1, insert_depth=5.0, insert_l=4.7, insert_bore_d=4.4,
     boss_prot=6.0, insert_pilot_td_d=5.7,
     # THE PART: McMaster 94459A150, its drawing (read 2026-12-01): 4.7 long, 6.3 over the knurl,
-    # a 5.5 plain pilot. The drawing does not give the knurl's length: 3.3 is the user's
-    # measurement. insert_nut_d pins the nut pocket at the 6.9 that has been fitting (it was
+    # a 5.5 plain pilot. The drawing does not give the knurl's length, and draws the pilot
+    # shorter than it is: by caliper (user, 2026-12-01) the knurl is 3.0, the pilot 1.6, 4.6 in
+    # all. insert_l stays the published 4.7 (the envelope). insert_nut_d pins the nut pocket at the 6.9 that has been fitting (it was
     # insert_pilot_d + NUT_SLIP before the part's own OD was written down).
-    insert_od=6.3, insert_nut_d=6.9, insert_knurl_l=3.3,
+    insert_od=6.3, insert_nut_d=6.9, insert_knurl_l=3.0,
     head_recess_d=None, head_recess_h=None, screw_l=10.0,
 )
 
