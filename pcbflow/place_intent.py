@@ -767,8 +767,14 @@ def check(rule, P, notes, H=None):
         t = rule.get("ref")
         pt = np.asarray(rule["xy"], float) if "xy" in rule else P.target(t).mean(axis=0)
         rad = rule["tool_d"] / 2.0
+        # ...of the access's OWN face: a tool coming down on the top is not stopped by an SMD part
+        # under the board (optical_board 2026-12-01: probe pads over the trench's switches). A
+        # through-hole part stands on both faces.
+        _face = "B" if rule.get("side", "top") in ("bottom", "back", "B") else "F"
         for o in parts:
             if o == t:
+                continue
+            if parts[o].get("side", "F") != _face and not any(q.get("tht") for q in parts[o].get("pads", ())):
                 continue
             s = _poly_dist(P.crtyd(o), _circle(pt, rad))
             if s < 3.0:
