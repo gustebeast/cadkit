@@ -199,15 +199,17 @@ class FastenerSpec:
         insert_pilot_td_d when it is teardropped (see that field)."""
         return _fit_d(self.insert_pilot_d, self.insert_pilot_td_d, direction, print_up)
 
-    def insert_pocket_d(self, mode, direction=None, print_up=None) -> float:
+    def insert_pocket_d(self, mode, direction=None, print_up=None, material=None) -> float:
         """THE ONE PLACE an insert's pocket Ø comes from (see FITTED INSERTS): HEAT_SET -> pilot_d
         (the drop-in pocket the iron melts it home from), NUT -> the slide-in pocket, insert_nut_d
-        (default insert_od + NUT_SLIP) round, holes.as_printed_d of it sideways."""
+        (default insert_od + NUT_SLIP) round, holes.as_printed_d of it sideways, adjusted for the
+        part's `material` by NUT_MATERIAL_ADJ (the nut fit was measured in PETG-GF)."""
         if mode == HEAT_SET:
             return self.pilot_d(direction, print_up)
         if mode == NUT:
             od = self.insert_od if self.insert_od is not None else self.insert_pilot_d
             nut_d = self.insert_nut_d if self.insert_nut_d is not None else od + NUT_SLIP
+            nut_d += NUT_MATERIAL_ADJ.get((material or "").lower(), 0.0)
             return _fit_d(nut_d, None, direction, print_up)
         raise ValueError("insert mode %r: HEAT_SET or NUT" % (mode,))
 
@@ -227,6 +229,10 @@ HEAT_SET = "heat_set"
 NUT = "nut"
 NUT_SLIP = 0.8          # a nut pocket over the insert's OD when the spec has no measured one
 NUT_END_SLIP = 0.3      # a nut pocket's depth over the insert's length (it slides home)
+# A NUT pocket's Ø by the part's material, over the measured (PETG-GF) fit. PCTG -0.1 (user,
+# 2026-11-24: the collar's M3 inserts at 5.5 "a hair too loose", they spin; "use this for all nut
+# style inserts in PCTG"). Pass material= to insert_pocket_d / fitted_insert_cutter.
+NUT_MATERIAL_ADJ = {"pctg": -0.1}
 
 
 # M2 cap screw + McMaster 94459A110 heat-set insert.
@@ -251,7 +257,10 @@ M2 = FastenerSpec(
 # default for every teardropped pocket. It no longer drops in: start it square with the iron).
 M4 = FastenerSpec(
     name="M4", screw_d=4.0, pitch=0.7,
-    selftap_d=4.2, shaft_clr_d=4.4,
+    selftap_d=4.2, shaft_clr_d=4.7, shaft_clr_td_d=4.4,   # printed ROUND (along the build) 4.4 came out
+                                    # under the thread's 3.9: the screw had to be threaded through (user,
+                                    # 2026-12-01, the drill press's roller pins). 4.7 is M3's measured rule
+                                    # (3.7: nominal + 0.7); sideways it stays the 4.4 that has been passing
     insert_pilot_d=6.1, insert_depth=5.0, insert_l=5.0, insert_bore_d=4.4,
     boss_prot=6.0, insert_pilot_td_d=5.7,
     head_recess_d=None, head_recess_h=None, screw_l=10.0,
@@ -634,14 +643,14 @@ def insert(spec):
 
 
 def fitted_insert_cutter(spec, pnt, direction, mode, depth=None, overshoot=0.0, print_up=None,
-                         roof=True):
+                         roof=True, material=None):
     """THE insert pocket (see FITTED INSERTS): Ø spec.insert_pocket_d(mode, ...) from the mouth
     `pnt` into the part along `direction`, `depth` deep (default: insert_depth heat-set,
     insert_l + NUT_END_SLIP as a nut). roof=True closes a pocket drilled INTO the build with a
     45 degree cone to a point (no flat ceiling): cut the screw's own hole on past it after."""
     if depth is None:
         depth = spec.insert_depth if mode == HEAT_SET else spec.insert_l + NUT_END_SLIP
-    d = spec.insert_pocket_d(mode, direction, print_up)
+    d = spec.insert_pocket_d(mode, direction, print_up, material)
     mouth = _back(pnt, direction, overshoot)
     out = _bore(d, depth + overshoot, mouth, direction, print_up)
     if roof:
@@ -652,8 +661,9 @@ def fitted_insert_cutter(spec, pnt, direction, mode, depth=None, overshoot=0.0, 
 
 
 def cut_fitted_insert(spec, w, pnt, direction, mode, depth=None, overshoot=0.0, print_up=None,
-                      roof=True):
-    return w.cut(fitted_insert_cutter(spec, pnt, direction, mode, depth, overshoot, print_up, roof))
+                      roof=True, material=None):
+    return w.cut(fitted_insert_cutter(spec, pnt, direction, mode, depth, overshoot, print_up, roof,
+                                      material))
 
 
 def fitted_insert(spec, pnt, direction):
