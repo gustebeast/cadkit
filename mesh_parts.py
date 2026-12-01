@@ -529,10 +529,12 @@ def _head_faces(head, n, af, depth, tip, rh, ch, head_h, rr):
 
 @_owned
 def insert_mesh(d: float, pitch: float, od: float, length: float, seg: int = 8,
-                ridges: int = None, depth: float = None) -> dict:
+                ridges: int = None, depth: float = None, knurl_l: float = None) -> dict:
     """A heat-set insert as cadkit.fasteners.insert draws its proxy: axis Z, TOP at z = 0, down
     to z = -length, Ø`od` over its knurl. Two knurled bands twisted opposite ways with a plain
-    groove between (what holds it in the plastic), an ISO metric thread Ø`d` x `pitch` inside."""
+    groove between (what holds it in the plastic), an ISO metric thread Ø`d` x `pitch` inside.
+    `knurl_l`: the knurl covers only that much, at the BOTTOM; the top `length - knurl_l` is the
+    plain PILOT (the end that leads into a heat-set pocket), drawn at the groove's radius."""
     ro = od / 2
     depth = depth if depth else 0.06 * od              # the knurl's teeth
     ridges = ridges if ridges else max(8, int(round(math.pi * od / 1.2)))
@@ -550,7 +552,9 @@ def insert_mesh(d: float, pitch: float, od: float, length: float, seg: int = 8,
     # every ring sampled TURNED WITH THE TWIST, so its samples sit on the teeth's corners at
     # every height and the teeth run straight up the sheet (a fixed grid saws them)
     out = []
-    bands = [(-0.45 * length, 0.0, +1), (-length, -0.55 * length, -1)]
+    K = min(knurl_l, length) if knurl_l else length
+    P = length - K                                     # the pilot: z -P .. 0
+    bands = [(-P - 0.45 * K, -P, +1), (-length, -P - 0.55 * K, -1)]
     Z = (0, 0, 1)
     for z0, z1, sg in bands:
         zs = np.linspace(z0, z1, max(2, int(math.ceil((z1 - z0) / 0.5)) + 1))
@@ -569,8 +573,16 @@ def insert_mesh(d: float, pitch: float, od: float, length: float, seg: int = 8,
                      _cyl((0, 0, -length), Z, d / 2, 0.0, length,
                           _thread_info(d, iso_minor(d, pitch), pitch, "RH", inward=True)),
                      [_circle(0.0, d / 2), _circle(-length, d / 2)]))
-    out.append(_face(_end(0.0, lambda p: r_end(length, p), knurl(0.0, +1), n, up=True, phase=tw(0.0, +1)),
-                     _plane((0.5 * (d / 2 + ro), 0, 0.0), (0, 0, 1)), [_circle(0.0, ro)]))
+    if P > 1e-6:
+        out.append(_face(_end(0.0, lambda p: r_end(length, p), rg, n, up=True),            # the pilot's end
+                         _plane((0.5 * (d / 2 + rg), 0, 0.0), (0, 0, 1)), [_circle(0.0, rg)]))
+        out.append(_face(_orient(_rings([(rg, -P), (rg, 0.0)], n), +1),                    # ... its wall
+                         _cyl((0, 0, -P), Z, rg, 0.0, P), [_circle(-P, rg), _circle(0.0, rg)]))
+        out.append(_face(_end(-P, rg, knurl(-P, +1), n, up=True, phase=tw(-P, +1)),        # the knurl's shoulder
+                         _plane((0.5 * (rg + ro), 0, -P), (0, 0, 1)), [_circle(-P, ro)]))
+    else:
+        out.append(_face(_end(0.0, lambda p: r_end(length, p), knurl(0.0, +1), n, up=True, phase=tw(0.0, +1)),
+                         _plane((0.5 * (d / 2 + ro), 0, 0.0), (0, 0, 1)), [_circle(0.0, ro)]))
     out.append(_face(_end(-length, lambda p: r_end(0.0, p), knurl(-length, -1), n, up=False,
                           phase=tw(-length, -1)),
                      _plane((0.5 * (d / 2 + ro), 0, -length), (0, 0, -1)), [_circle(-length, ro)]))
