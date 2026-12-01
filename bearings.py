@@ -1,0 +1,132 @@
+"""Bought bearings, drawn as the part: a shielded ball bearing and a linear ball bushing.
+
+    from cadkit.bearings import ball_bearing, linear_bushing, BEARINGS
+
+    ball_bearing("608")                                   # axis +Z, its first face on z = 0
+    ball_bearing("608", (x, y, z), (1, 0, 0))             # that face at the point, the bearing running on along +X
+    ball_bearing((16.0, 8.0, 5.0))                        # any size: (od, bore, width)
+    linear_bushing("LM8UU", (x, y, z), (1, 0, 0))
+
+EACH IS ITS ENVELOPE WITH MATERIAL TAKEN OFF: a ball bearing is the od x bore x width tube with
+its corners broken and its shields set back, a bushing the od x bore x length tube with its
+retaining-ring grooves cut. Whatever clears the plain tube clears the drawn part, so a pocket
+sized on the catalogue numbers needs no second check against the drawing.
+
+⚠ FOR THE LOOK ONLY. The ring thicknesses, the shield's setback and the corner break are
+proportions read off a 688ZZ, not a maker's drawing; the bushing's grooves are LM8UU's
+catalogue positions scaled by length for any other size. Size pockets and seats on od / bore /
+width, never on a face of these solids.
+
+Both say what they are made of as they are made (cadkit.web.finishes): a project cannot show a
+bearing as plastic by forgetting to name it.
+"""
+from __future__ import annotations
+
+import cadquery as cq
+
+# name -> (od, bore, width): deep-groove ball bearings, ISO sizes
+BEARINGS = {
+    "608": (22.0, 8.0, 7.0),         # the skate bearing
+    "688": (16.0, 8.0, 5.0),
+    "695": (13.0, 5.0, 4.0),
+    "625": (16.0, 5.0, 5.0),
+    "6809": (58.0, 45.0, 7.0),
+}
+# name -> (od, bore, length, groove spacing (outer faces), groove width, groove diameter)
+BUSHINGS = {
+    "LM8UU": (15.0, 8.0, 24.0, 17.5, 1.1, 14.3),
+    "LM6UU": (12.0, 6.0, 19.0, 13.5, 1.1, 11.5),
+    "LM10UU": (19.0, 10.0, 29.0, 22.0, 1.3, 18.0),
+}
+
+
+def _size(table, what):
+    if isinstance(what, str):
+        key = what.upper().replace("ZZ", "").replace("-2RS", "")
+        if key not in table:
+            raise KeyError("%r is no size cadkit.bearings knows (%s): pass its dimensions as a tuple"
+                           % (what, ", ".join(sorted(table))))
+        return table[key]
+    return tuple(float(v) for v in what)
+
+
+def _placed(w, pnt, direction):
+    """`w` (axis +Z from z = 0) with its z = 0 face at `pnt`, running on along `direction`."""
+    if pnt is None and direction is None:
+        return w
+    from .fasteners import _rot_z_onto
+    return _rot_z_onto(w, direction or (0, 0, 1)).translate(cq.Vector(*(pnt or (0, 0, 0))).toTuple())
+
+
+def ball_bearing(size, pnt=None, direction=None) -> cq.Workplane:
+    """A shielded (ZZ) deep-groove ball bearing as it looks: two rings with broken corners and a
+    pressed shield set back between them on each face. `size` is a name in BEARINGS or
+    (od, bore, width). Axis +Z from z = 0, or its first face at `pnt` running along `direction`."""
+    od, bore, w = _size(BEARINGS, size)
+    rb, R = bore / 2.0, od / 2.0
+    t = R - rb
+    ri, ro = rb + 0.26 * t, R - 0.24 * t          # the shield spans ri..ro
+    c, s = min(0.3, 0.08 * t), 0.08 * w           # corner break; shield setback
+    pts = [(rb + c, 0.0), (ri, 0.0), (ri, s), (ro, s), (ro, 0.0), (R - c, 0.0), (R, c),
+           (R, w - c), (R - c, w), (ro, w), (ro, w - s), (ri, w - s), (ri, w),
+           (rb + c, w), (rb, w - c), (rb, c)]
+    from .web.finishes import made_of
+    b = cq.Workplane("XZ").polyline(pts).close().revolve(360.0, (0, 0, 0), (0, 1, 0))
+    return made_of(_placed(b, pnt, direction), "polished")
+
+
+def linear_bushing(size, pnt=None, direction=None) -> cq.Workplane:
+    """A linear ball bushing (LM..UU) as it looks: a steel sleeve with its two retaining-ring
+    grooves and a seal set back in each end. `size` is a name in BUSHINGS or (od, bore, length)
+    (grooves then at LM8UU's proportions). Axis +Z from z = 0, or placed as ball_bearing."""
+    dims = _size(BUSHINGS, size)
+    if len(dims) == 3:
+        od, bore, L = dims
+        k = L / 24.0
+        gs, gw, gd = 17.5 * k, 1.1, od - 0.7
+    else:
+        od, bore, L, gs, gw, gd = dims
+    rb, R, g = bore / 2.0, od / 2.0, gd / 2.0
+    z0, z1 = (L - gs) / 2.0, (L + gs) / 2.0       # the grooves' outer faces
+    c = min(0.3, 0.1 * (R - rb))
+    s, rs = 0.03 * L, rb + 0.45 * (R - rb)        # the seals: set back, out to rs
+    pts = [(rb, s), (rs, s), (rs, 0.0), (R - c, 0.0), (R, c),
+           (R, z0), (g, z0), (g, z0 + gw), (R, z0 + gw),
+           (R, z1 - gw), (g, z1 - gw), (g, z1), (R, z1),
+           (R, L - c), (R - c, L), (rs, L), (rs, L - s), (rb, L - s)]
+    from .web.finishes import made_of
+    b = cq.Workplane("XZ").polyline(pts).close().revolve(360.0, (0, 0, 0), (0, 1, 0))
+    return made_of(_placed(b, pnt, direction), "polished")
+
+
+if __name__ == "__main__":
+    import math
+    bad = 0
+
+    def check(what, ok):
+        global bad
+        print(("ok  " if ok else "BAD ") + what)
+        bad += not ok
+
+    for name, (od, bore, w) in BEARINGS.items():
+        b = ball_bearing(name).val()
+        bb = b.BoundingBox()
+        tube = math.pi * (od ** 2 - bore ** 2) / 4.0 * w
+        check("%s: inside its %g x %g x %g tube" % (name, od, bore, w),
+              abs(bb.xlen - od) < 1e-6 and abs(bb.zmin) < 1e-6 and abs(bb.zmax - w) < 1e-6 and 0.8 * tube < b.Volume() <= tube)
+        hole = cq.Workplane("XY").circle(bore / 2.0 - 0.01).extrude(w)
+        check("%s: its bore is open" % name, not b.intersect(hole.val()).Solids())
+    for name, (od, bore, L, *_g) in BUSHINGS.items():
+        b = linear_bushing(name).val()
+        bb = b.BoundingBox()
+        tube = math.pi * (od ** 2 - bore ** 2) / 4.0 * L
+        check("%s: inside its %g x %g x %g tube" % (name, od, bore, L),
+              abs(bb.xlen - od) < 1e-6 and abs(bb.zmax - L) < 1e-6 and 0.8 * tube < b.Volume() <= tube)
+    p = ball_bearing("608", (10.0, 20.0, 30.0), (1, 0, 0)).val().BoundingBox()
+    check("placed: first face at the point, running along the direction",
+          abs(p.xmin - 10.0) < 1e-6 and abs(p.xmax - 17.0) < 1e-6 and abs((p.ymin + p.ymax) / 2 - 20.0) < 1e-6
+          and abs((p.zmin + p.zmax) / 2 - 30.0) < 1e-6)
+    check("a size by its numbers", abs(ball_bearing((16.0, 8.0, 5.0)).val().BoundingBox().xlen - 16.0) < 1e-6)
+    from cadkit.web.finishes import material_made
+    check("says it is polished steel", material_made(ball_bearing("608").val().wrapped) == "polished")
+    raise SystemExit(bad)
