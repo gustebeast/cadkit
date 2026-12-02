@@ -134,14 +134,14 @@ def as_printed_d(round_d, axis_dir, print_up, limit_deg=SELF_SUPPORT_DEG) -> flo
 
 # A HOLE A GROUND SHAFT SLIDES INTO AND SITS IN WITHOUT PLAY (a rod's seat, an axle's bore): how much over the
 # shaft to DRAW it. Two measurements, each on its own print -- neither is derived from the other:
-#   SIDEWAYS (a teardrop)  + 0.4   an 8 mm axle in the instrument's endplate bores, PETG-GF, 0.8 nozzle: called
-#                                  "a good fit" on v1's bridge endplate and "even a touch loose" on the wood
-#                                  bench (user 2026-12-01). A coupon at + 0.25 / 0.30 / 0.35 / 0.40 is out to
-#                                  settle it; this number follows the coupon, not a guess
+#   SIDEWAYS (a teardrop)  + 0.30  the fit coupon of 2026-12-01: an 8 mm ground rod in 20 mm long teardrop
+#                                  holes drawn 8.25 / 8.30 / 8.35 / 8.40, PETG-GF, 0.8 nozzle -- 8.30 "fits
+#                                  best" (user). 8.40 was the instrument's axle bore till then: "a good fit" on
+#                                  v1's bridge endplate, "even a touch loose" on the wood bench
 #   UPRIGHT (round)        + 0.85  a 6.35 mm shank on the fit plate (2026-11-14), HT-PLA-GF, 0.8 nozzle: "a nice
 #                                  tightness". An upright round hole prints ~0.6 under its drawn size
 # Small holes shrink more: under ~5 mm print a coupon first.
-SHAFT_FIT_TEARDROP = 0.4
+SHAFT_FIT_TEARDROP = 0.30
 SHAFT_FIT_ROUND = 0.85
 
 
@@ -279,7 +279,7 @@ if __name__ == "__main__":
           and small.val().Volume() >= math.pi * 0.36 * L - 1e-6,
           f"apex {small.val().BoundingBox().zmax:.3f} (want 0.600, the crown)")
 
-    # a shaft's seat: 8.4 sideways, 8.85 standing, each the right shape
+    # a shaft's seat: 8.30 sideways, 8.85 standing, each the right shape
     sb = shaft_hole(8.0, L).val().BoundingBox()
     su = shaft_hole(8.0, L, axis_dir=(0, 0, 1)).val().BoundingBox()
     check("shaft seat", abs(shaft_hole_d(8.0, (1, 0, 0)) - 8.0 - SHAFT_FIT_TEARDROP) < 1e-9 and abs(shaft_hole_d(8.0, (0, 0, 1)) - 8.85) < 1e-9
