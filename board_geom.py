@@ -287,6 +287,9 @@ def _rot(v, deg):
     return (round(x, 9), round(-y, 9))
 
 
+PLATE_HOLE_MIN = 1.5     # mm: a plated hole this wide or wider is cut through the laminate in plate()
+
+
 class Boards:
     """Every routed board in one geom folder, with the part facts to draw them.
 
@@ -700,6 +703,25 @@ class Boards:
         for h in g.get("holes", []):
             plate = plate.cut(cq.Workplane("XY").polyline([tuple(p) for p in h]).close()
                               .extrude(t + 2.0).translate((0, 0, -1.0)))
+        # ...AND ITS LARGE PLATED HOLES. A drilled pad's hole is in the geometry (the land
+        # carries it) but the laminate was never cut for it, which is right for a header pin
+        # and wrong for a hole something passes THROUGH: an emitter mounted under the board
+        # shines up a 2.3 mm plated hole, and the view showed a ring of metal round solid
+        # board. Only holes PLATE_HOLE_MIN across or more, so a board's hundred pin holes
+        # do not each cost a boolean.
+        seen = set()
+        for f in g.get("footprints", ()):
+            for land in f.get("lands", ()):
+                h = land.get("hole")
+                if not h or h in seen:
+                    continue
+                seen.add(h)
+                pts = [tuple(float(v) for v in q.split(",")) for q in h.split()]
+                xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+                if min(max(xs) - min(xs), max(ys) - min(ys)) < PLATE_HOLE_MIN:
+                    continue
+                plate = plate.cut(cq.Workplane("XY").polyline(pts).close()
+                                  .extrude(t + 2.0).translate((0, 0, -1.0)))
         return plate
 
     def bodies(self, board: str, refs) -> cq.Workplane:
