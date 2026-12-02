@@ -6,6 +6,7 @@
     ball_bearing("608", (x, y, z), (1, 0, 0))             # that face at the point, the bearing running on along +X
     ball_bearing((16.0, 8.0, 5.0))                        # any size: (od, bore, width)
     linear_bushing("LM8UU", (x, y, z), (1, 0, 0))
+    printed_pin_d("608")                                  # 8.2: a PRINTED pin's drawn diameter for that bore
 
 EACH IS ITS ENVELOPE WITH MATERIAL TAKEN OFF: a ball bearing is the od x bore x width tube with
 its corners broken and its shields set back, a bushing the od x bore x length tube with its
@@ -38,6 +39,22 @@ BUSHINGS = {
     "LM6UU": (12.0, 6.0, 19.0, 13.5, 1.1, 11.5),
     "LM10UU": (19.0, 10.0, 29.0, 22.0, 1.3, 18.0),
 }
+
+
+# A PRINTED PIN THROUGH A BEARING'S BORE: the pin is drawn this much OVER the bore. MEASURED, 2026-12-01,
+# on 608s (bore 8.0), pins printed standing upright in PETG-GF on a 0.8 nozzle, 0.4 layers: drawn 8.0 the
+# bearing went on "well" but loose, 8.1 still loose, 8.2 "fits great" (pushed on by hand, no play, comes
+# off again). An upright printed cylinder comes out UNDER its drawn size, so the drawn pin is over the bore.
+# ONE bore size and one material measured: for a much smaller or larger bore, or another material or
+# nozzle, print a pin first.
+PRINTED_PIN_OVER = 0.2
+
+
+def printed_pin_d(size, over=PRINTED_PIN_OVER) -> float:
+    """The diameter to DRAW an upright printed pin that a bearing's bore pushes onto: its bore +
+    PRINTED_PIN_OVER (see there for what was measured). `size` is a name in BEARINGS or BUSHINGS'
+    style tuple (od, bore, width)."""
+    return _size(BEARINGS, size)[1] + over
 
 
 def _size(table, what):
@@ -126,6 +143,8 @@ if __name__ == "__main__":
     check("placed: first face at the point, running along the direction",
           abs(p.xmin - 10.0) < 1e-6 and abs(p.xmax - 17.0) < 1e-6 and abs((p.ymin + p.ymax) / 2 - 20.0) < 1e-6
           and abs((p.zmin + p.zmax) / 2 - 30.0) < 1e-6)
+    check("a printed pin for a 608 is drawn 8.2", abs(printed_pin_d("608") - 8.2) < 1e-9
+          and abs(printed_pin_d((16.0, 8.0, 5.0), over=0.1) - 8.1) < 1e-9)
     check("a size by its numbers", abs(ball_bearing((16.0, 8.0, 5.0)).val().BoundingBox().xlen - 16.0) < 1e-6)
     from cadkit.web.finishes import material_made
     check("says it is polished steel", material_made(ball_bearing("608").val().wrapped) == "polished")
