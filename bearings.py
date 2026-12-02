@@ -7,6 +7,7 @@
     ball_bearing((16.0, 8.0, 5.0))                        # any size: (od, bore, width)
     linear_bushing("LM8UU", (x, y, z), (1, 0, 0))
     printed_pin_d("608")                                  # 8.2: a PRINTED pin's drawn diameter for that bore
+    bearing_axle("608", (x, y, z), (1, 0, 0), screw=M4)   # the PRINTED AXLE a bearing runs on: shoulder + pin
 
 EACH IS ITS ENVELOPE WITH MATERIAL TAKEN OFF: a ball bearing is the od x bore x width tube with
 its corners broken and its shields set back, a bushing the od x bore x length tube with its
@@ -55,6 +56,38 @@ def printed_pin_d(size, over=PRINTED_PIN_OVER) -> float:
     PRINTED_PIN_OVER (see there for what was measured). `size` is a name in BEARINGS or BUSHINGS'
     style tuple (od, bore, width)."""
     return _size(BEARINGS, size)[1] + over
+
+
+def bearing_axle_l(size, count=1, shoulder_l=1.6, end_gap=0.2) -> float:
+    """A bearing_axle's whole length: its shoulder and its pin."""
+    return shoulder_l + count * _size(BEARINGS, size)[2] - end_gap
+
+
+def bearing_axle(size, pnt=None, direction=None, count=1, shoulder_l=1.6, shoulder_d=None, end_gap=0.2,
+                 screw=None, over=PRINTED_PIN_OVER) -> cq.Workplane:
+    """THE PRINTED AXLE A BALL BEARING RUNS ON, to union onto the part that carries it: a SHOULDER
+    that bears on the bearing's INNER race only, then a PIN the bore pushes onto (printed_pin_d: the
+    measured fit). Axis +Z, the shoulder's root on z = 0 (bury that face in the part), or its root at
+    `pnt` running along `direction`. Print it standing on its root: the fit was measured upright.
+
+    count        bearings stacked on the pin
+    shoulder_l   how far the shoulder stands the bearing off the part
+    shoulder_d   default: half way across the bearing's ring section, inside its inner race's rim
+    end_gap      the pin stops this short of the last bearing's far face, so whatever clamps the stack
+                 (a screw's head, a nut, the facing axle of a second part) lands on the RACE, not the pin
+    screw        a cadkit.fasteners spec: its round clearance hole (shaft_clr_d) down the middle, for the
+                 screw that clamps the races. Cut it through the carrying part yourself; this one is the
+                 axle's own length only
+
+    The bearing's first face is then at z = shoulder_l: ball_bearing(size, <that point>, direction)."""
+    od, bore, w = _size(BEARINGS, size)
+    sd = shoulder_d if shoulder_d is not None else bore + 0.5 * (od - bore) / 2.0
+    L = bearing_axle_l((od, bore, w), count, shoulder_l, end_gap)
+    a = cq.Workplane("XY").circle(sd / 2.0).extrude(shoulder_l)
+    a = a.union(cq.Workplane("XY").circle((bore + over) / 2.0).extrude(L))
+    if screw is not None:
+        a = a.cut(cq.Workplane("XY").workplane(offset=-0.01).circle(screw.shaft_clr_d / 2.0).extrude(L + 0.02))
+    return _placed(a, pnt, direction)
 
 
 def _size(table, what):
@@ -145,6 +178,18 @@ if __name__ == "__main__":
           and abs((p.zmin + p.zmax) / 2 - 30.0) < 1e-6)
     check("a printed pin for a 608 is drawn 8.2", abs(printed_pin_d("608") - 8.2) < 1e-9
           and abs(printed_pin_d((16.0, 8.0, 5.0), over=0.1) - 8.1) < 1e-9)
+    ax = bearing_axle("608", count=2).val()
+    ab = ax.BoundingBox()
+    check("an axle for two 608s: 11.5 shoulder, 8.2 pin, 15.4 long",
+          abs(ab.xlen - 11.5) < 1e-6 and abs(ab.zmax - 15.4) < 1e-6 and abs(bearing_axle_l("608", 2) - 15.4) < 1e-9)
+    check("an axle's shoulder is on the inner race only (under the shield's ring)",
+          bearing_axle("608").val().BoundingBox().xlen / 2.0 < 4.0 + 0.26 * 7.0)
+    from cadkit.fasteners import M4 as _M4t
+    hollow = bearing_axle("608", screw=_M4t).val()
+    check("an axle with its screw's hole: open down the middle",
+          not hollow.intersect(cq.Workplane("XY").circle(_M4t.shaft_clr_d / 2.0 - 0.05).extrude(7.0).val()).Solids())
+    pa = bearing_axle("608", (10.0, 0.0, 0.0), (1, 0, 0)).val().BoundingBox()
+    check("an axle placed: root at the point, running along the direction", abs(pa.xmin - 10.0) < 1e-6 and abs(pa.xmax - 18.4) < 1e-6)
     check("a size by its numbers", abs(ball_bearing((16.0, 8.0, 5.0)).val().BoundingBox().xlen - 16.0) < 1e-6)
     from cadkit.web.finishes import material_made
     check("says it is polished steel", material_made(ball_bearing("608").val().wrapped) == "polished")

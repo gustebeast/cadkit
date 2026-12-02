@@ -10,7 +10,8 @@ shared code behind a set of printable-hardware projects. Vendored into each proj
 cadkit/
   bearings.py        ball_bearing() / linear_bushing(): bought bearings drawn as the part (608,
                      688, LM8UU ... or any od x bore x width), placed by point + direction;
-                     printed_pin_d(): the measured diameter to draw a printed pin a bore pushes onto
+                     bearing_axle(): the printed axle a bearing runs on (shoulder on the inner race, pin at
+                     the measured fit, optional clamp-screw hole); printed_pin_d(): that pin's diameter
   fasteners.py       M2/M4 hole + heat-set-insert geometry (self-tap now, insert later);
                      one FastenerSpec API, print-undersize aware
   threads.py         self-supporting 45° FDM screw threads (read THREADS_README.md first)
