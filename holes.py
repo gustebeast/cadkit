@@ -132,6 +132,36 @@ def as_printed_d(round_d, axis_dir, print_up, limit_deg=SELF_SUPPORT_DEG) -> flo
     return round_d - TEARDROP_OVERSIZE if is_teardrop(axis_dir, print_up, limit_deg) else round_d
 
 
+# A HOLE A GROUND SHAFT SLIDES INTO AND SITS IN WITHOUT PLAY (a rod's seat, an axle's bore): how much over the
+# shaft to DRAW it. Two measurements, each on its own print -- neither is derived from the other:
+#   SIDEWAYS (a teardrop)  + 0.4   an 8 mm axle in the instrument's endplate bores, PETG-GF, 0.8 nozzle: called
+#                                  "a good fit" on v1's bridge endplate and "even a touch loose" on the wood
+#                                  bench (user 2026-12-01). A coupon at + 0.25 / 0.30 / 0.35 / 0.40 is out to
+#                                  settle it; this number follows the coupon, not a guess
+#   UPRIGHT (round)        + 0.85  a 6.35 mm shank on the fit plate (2026-11-14), HT-PLA-GF, 0.8 nozzle: "a nice
+#                                  tightness". An upright round hole prints ~0.6 under its drawn size
+# Small holes shrink more: under ~5 mm print a coupon first.
+SHAFT_FIT_TEARDROP = 0.4
+SHAFT_FIT_ROUND = 0.85
+
+
+def shaft_hole_d(shaft_d, axis_dir, print_up=(0.0, 0.0, 1.0), limit_deg=SELF_SUPPORT_DEG) -> float:
+    """The diameter to DRAW a shaft's seat (see SHAFT_FIT_*): by how the hole lies in the print."""
+    return shaft_d + (SHAFT_FIT_TEARDROP if is_teardrop(axis_dir, print_up, limit_deg) else SHAFT_FIT_ROUND)
+
+
+def shaft_hole(shaft_d, length, axis_point=(0.0, 0.0, 0.0), axis_dir=(1.0, 0.0, 0.0),
+               print_up=(0.0, 0.0, 1.0), limit_deg=SELF_SUPPORT_DEG, nozzle=0.8):
+    """CUTTER for a shaft's seat: shaft_hole_d() across, a teardrop where the hole lies sideways in the
+    print, a plain round bore where it stands. From `axis_point` along `axis_dir` for `length`."""
+    d = shaft_hole_d(shaft_d, axis_dir, print_up, limit_deg)
+    if is_teardrop(axis_dir, print_up, limit_deg):
+        return teardrop_hole(d, length, axis_point, axis_dir, print_up, limit_deg, nozzle)
+    a = _unit(axis_dir)
+    return cq.Workplane("XY").add(cq.Solid.makeCylinder(d / 2.0, length, cq.Vector(*axis_point),
+                                                        cq.Vector(*a)))
+
+
 def teardrop_hole(d, length, axis_point=(0.0, 0.0, 0.0),
                   axis_dir=(1.0, 0.0, 0.0), print_up=(0.0, 0.0, 1.0),
                   limit_deg=SELF_SUPPORT_DEG, nozzle=0.8, fit=False):
@@ -248,6 +278,14 @@ if __name__ == "__main__":
     check("small clamp", abs(small.val().BoundingBox().zmax - 0.6) < 1e-6
           and small.val().Volume() >= math.pi * 0.36 * L - 1e-6,
           f"apex {small.val().BoundingBox().zmax:.3f} (want 0.600, the crown)")
+
+    # a shaft's seat: 8.4 sideways, 8.85 standing, each the right shape
+    sb = shaft_hole(8.0, L).val().BoundingBox()
+    su = shaft_hole(8.0, L, axis_dir=(0, 0, 1)).val().BoundingBox()
+    check("shaft seat", abs(shaft_hole_d(8.0, (1, 0, 0)) - 8.0 - SHAFT_FIT_TEARDROP) < 1e-9 and abs(shaft_hole_d(8.0, (0, 0, 1)) - 8.85) < 1e-9
+          and abs((sb.ymax - sb.ymin) - 8.0 - SHAFT_FIT_TEARDROP) < 1e-6 and sb.zmax > 4.2 + 1.0
+          and abs((su.xmax - su.xmin) - 8.85) < 1e-6 and abs(su.zmax - L) < 1e-6,
+          f"sideways {sb.ymax - sb.ymin:.2f} wide, apex {sb.zmax:.2f}; standing {su.xmax - su.xmin:.2f} round")
 
     # orientation: axis +Y, print up +X -> apex along +X
     t2 = teardrop_hole(D, L, (1.0, 2.0, 3.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0))

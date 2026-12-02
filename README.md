@@ -20,7 +20,9 @@ cadkit/
                      (horizontal cylinder off a wall, printed -Z→+Z)
   holes.py           teardrop_hole() — cutter for SIDEWAYS round holes: 45°
                      teardrop ceiling replaces the sagging round top; round
-                     lower half untouched (pins/rods bear as in a round bore)
+                     lower half untouched (pins/rods bear as in a round bore);
+                     shaft_hole() / shaft_hole_d(): a ground shaft's seat at the
+                     measured fit, teardrop or round by how it lies in the print
   printing.py        FDM minimum-material rule, counted in WHOLE BEADS (no
                      buffer — Arachne fills exact nozzle multiples cleanly).
                      min_wall(nozzle) = one bead = the hard floor;
