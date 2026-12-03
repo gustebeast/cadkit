@@ -49,6 +49,7 @@ cadkit/
                      and drop, bypass capacitors, matched pairs, pinout citations)
                      plus a manual checklist each board signs with evidence
   step_export.py     export_step(obj, path) — names the STEP product after the file
+  print_queue.py     step_files/: the one folder of STEPs to print now (queue, plates, done, sweep)
   overlap_check.py   parallel interpenetration gate (wrap in tools/check_overlaps.py)
   cq_colors.py       hex / 0..255 / name -> cq.Color, for baking colours into a STEP
   scratch.py         the fast per-part loop: cache the surroundings, rebuild one part
