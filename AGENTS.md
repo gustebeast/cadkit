@@ -28,6 +28,7 @@ Two layers of reusable capability back a cadkit project:
   `cadkit.*` — NO sys.path hack, because every build runs via `-m` from the project
   root, so the vendored package is already importable:
   - `cadkit.step_export` — `export_step()` (names the STEP product after the file stem) · `export_print()` / `print_pose()` (per-part STEPs export print-oriented — see STEP conventions)
+  - `cadkit.print_queue` — `export_part()` / `export_plate()` / `done()` / `sweep()`: the ONE step_files/ folder of STEPs to print now, shared by every worktree
   - `cadkit.orientation` — `PrintOrientation` (a part's bed face + why, declared once) · `JointSite` · `facing_for()` (derives the joinery `facing`) · `require_declared()` · `unconfirmed()`
   - `cadkit.overlap_check` — the parallel interpenetration engine (see the overlap gate)
   - `cadkit.threads` — **self-supporting 45° screw threads**; read **`cadkit/THREADS_README.md`**
@@ -94,8 +95,8 @@ Two layers of reusable capability back a cadkit project:
   step IS the drift. (Read `cadkit/README.md` → "Changing cadkit" for the details.)
 
 ## The build loop
-Build with `py -3.12 -m src.build` from the project folder. That writes the STEP
-files **and** refreshes the model in the web viewer via `show()` — no separate
+Build with `py -3.12 -m src.build` from the project folder. That builds every part
+(print STEPs only for what is queued in step_files/, see STEP conventions) **and** refreshes the model in the web viewer via `show()` — no separate
 launch step, no Onshape.
 
 **Write outputs relative to the build script, never to the cwd.** Anchor every
@@ -182,8 +183,28 @@ web site, which is how a project publishes its model (GitHub Pages serves it as 
   `export_step(obj, "name.step")` for a part (see naming bullet). **Do not write `.stl`** (no `.stl` outputs, no STL previews). ⚠️ The
   `cad-skill` emits STL + preview PNGs by default — override it and produce
   `.step` instead.
-- **One STEP per printed part** (`housing.step`, `axle.step`, …) — one printable
-  solid each; the slicer imports these.
+- **STEPs go to ONE folder, and only when the user is about to print them** (user,
+  2026-12-03): `<main worktree>/step_files/`, through `cadkit.print_queue`. The folder
+  sits EMPTY. When the user asks for a print, write it there and it is registered in
+  `step_files/queue.json` with the worktree that wrote it; the user tests it; once they
+  confirm it, `py -3.12 -m cadkit.print_queue done <file>` deletes it, and it stays gone
+  until someone asks again. A build writes NO part STEPs by default: it deletes every
+  file in step_files/ with no entry (`print_queue.sweep`) and rewrites only the entries
+  ITS OWN worktree made, so agents queue test pieces side by side without deleting or
+  overwriting each other's. Never write a print STEP anywhere else (no material
+  folders, no `src/test/test_*.step`, no worktree-local copy):
+  ```python
+  from cadkit import print_queue as pq
+  pq.export_part("collar_3", part, PRINT_ORIENTATION["collar_3"], "petg-gf",
+                 note="bore fit trial", by="branner")      # -> petg-gf-collar-3.step
+  pq.export_plate("joint_trial", [("tenon", a, PO_A, "petg-gf"),
+                                  ("mortise", b, PO_B, "pctg")])  # -> mixed-joint-trial.step
+  ```
+  **Names:** `<material>-<name>.step`, `_` written `-`. **Several parts to print at
+  once go in ONE plate file** (`export_plate`): each part in its own print pose, laid
+  out on the bed (235 x 250 usable), each its own top-level object named after it, so
+  the slicer can print by object. Parts in more than one material: prefix `mixed-`.
+  `py -3.12 -m cadkit.print_queue list` shows what is queued and who asked.
 - **EVERY printed part DECLARES its print orientation — required, never
   defaulted** (user, cable-spool #1070). A part's bed face is a fact about the
   part; state it ONCE, as a `PrintOrientation` with the REASON for it, and both
@@ -289,20 +310,17 @@ zero-maintenance:
   silently — you tune the coupon, the real part doesn't change, and the test stops being
   representative. The coupon should be *the real geometry*, just re-oriented for printing
   (match the real part's PRINT ORIENTATION — that's usually the whole point of the test).
-- **Name every test part `test_*.step` and keep it in `src/test/`, beside the module
-  that builds it** (`src/test/pin_gauge.py` -> `src/test/test_pin_gauge.step`). The
-  `test` prefix still separates coupons from shippable parts, and a coupon is then
-  ONE self-contained thing — module and STEP together — that you can delete in a
-  single stroke when it has served its purpose. Coupons are short-lived by nature;
-  mixing them in with the real part STEPs means the dead ones linger and nobody is
-  sure which still matter. Never ship a coupon STEP under any other name, and never
-  scatter them into `tools/` or scratch dirs.
-  (This replaces the older rule of exporting coupons to the PROJECT ROOT.)
+- **Keep a coupon's MODULE in `src/test/`** (`src/test/pin_gauge.py`), and export its
+  STEP through `cadkit.print_queue` like any other print (`petg-gf-test-pin-gauge.step`,
+  the name starting `test-`), never beside the module. The module is the coupon's one
+  self-contained home, deleted in one stroke when it has served; its STEP is gone from
+  step_files/ as soon as the user confirms the print (2026-12-03: this replaces both
+  `src/test/test_*.step` and the older PROJECT ROOT rule).
 - **RENDER coupons IN the assembly too, off to the side** (`.add(coupon.translate((90,0,0)),
   name="…_coupon", …)`) so they're rebuilt with every `src.build`, visible in the
   viewer, and can't silently diverge from the model. Give them a non-TPU colour and
-  a `_coupon` name so they read as test pieces, not product parts. Prefer exporting the
-  `test_*.step` from `src.build` alongside the real parts (a `tools/*.py` that only
+  a `_coupon` name so they read as test pieces, not product parts. Prefer building the
+  coupon from `src.build` alongside the real parts (a `tools/*.py` that only
   writes its STEP when hand-run can go stale between regenerations — if such a tool
   exists for gating reasons, keep its geometry shared-code so staleness can't lie about
   the design, and rerun it after dimension changes). Once a coupon's fit is print-validated
