@@ -4377,6 +4377,17 @@ def _exposed_pad(pad, fp):
         pad.GetSize().x * pad.GetSize().y >= max(smd) - 1
 
 
+def _pad_cu(pad):
+    """The copper layer an SMD pad is on. NOT pad.GetLayer(): KiCad answers F.Cu for a pad of a
+    FLIPPED footprint (the item's nominal layer), while its layer set is B.Cu -- so every stitch
+    stub of a back-side pad was laid on the FRONT, joined to its via and to nothing else, and the
+    pad reached ground only through the back pour (optical_board R2, 2026-12-02: 72 such stubs,
+    and two dragged to the board's edge by the finish)."""
+    if pad.IsOnLayer(pcbnew.B_Cu) and not pad.IsOnLayer(pcbnew.F_Cu):
+        return pcbnew.B_Cu
+    return pad.GetLayer()
+
+
 def _stitch_plane_pads(board, nets_wanted, outline, via_d=0.6, via_drill=0.3,
                        clr=0.2, max_reach=3.0, allow=(), keepouts=(),
                        escape_pins=(), escape_runs=None, declared=(), declared_vias=(),
@@ -4809,7 +4820,7 @@ def _stitch_plane_pads(board, nets_wanted, outline, via_d=0.6, via_drill=0.3,
                 _why[0] = "if not _hole_off_lands(x_, y_):"; return False
             if strict[0] and not _hole_off_holes(x_, y_, pad_):
                 _why[0] = "if strict[0] and not _hole_off_holes(x_, y_, pad_):"; return False
-            if not all(_clear_of(px, py, pad_.GetNetname(), trk_lim, pad_.GetLayer())
+            if not all(_clear_of(px, py, pad_.GetNetname(), trk_lim, _pad_cu(pad_))
                        for px, py in samples[1:]):
                 _why[0] = "if not all(_clear_of(px, py, pad_.GetNetname(), trk_lim, pad"; return False
             if _lanes and _lane_on[0]:
@@ -4840,7 +4851,7 @@ def _stitch_plane_pads(board, nets_wanted, outline, via_d=0.6, via_drill=0.3,
                 t_.SetStart(pcbnew.VECTOR2I(int(q0_[0]), int(q0_[1])))
                 t_.SetEnd(pcbnew.VECTOR2I(int(q1_[0]), int(q1_[1])))
                 t_.SetWidth(pcbnew.FromMM(_sw))
-                t_.SetLayer(pad_.GetLayer())
+                t_.SetLayer(_pad_cu(pad_))
                 t_.SetNet(net_)
                 board.Add(t_)
             done_vias.append((x_, y_))
