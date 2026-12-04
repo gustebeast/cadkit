@@ -7,6 +7,7 @@
   1  plastic only, three axes          -> all pass
   2  an axis missing                   -> hard FAIL naming it
   3  nothing retaining                 -> hard FAIL
+  3r a retired board with its reason -> pass; with none -> hard FAIL
   4  one screw with a hole and a why   -> pass; without the why -> soft FAIL; no hole -> hard FAIL
   5  two screws                        -> soft FAIL until screws_why
   6  critical 0.15: play 0.30          -> soft FAIL; play 0.10 -> pass; two screws -> pass
@@ -51,6 +52,8 @@ want("0", run(None), 1, True, "declares no mounting")
 want("1", run({"locate": LOC, "retain": PLASTIC}), 0)
 want("2", run({"locate": {"x": LOC["x"], "z": LOC["z"]}, "retain": PLASTIC}), 1, True, "not located in y")
 want("3", run({"locate": LOC, "retain": []}), 1, True, "nothing keeps it")
+want("3r", run({"retired": "superseded by the one-piece board"}), 0)
+want("3s", run({"retired": ""}), 1, True, "declares no mounting")
 HOLE = [{"xy": [10.0, 5.0], "d": 4.5}]
 S1 = {"by": "screw", "what": "M4 into the deck boss", "xy": [10.0, 5.0], "why": "the board hangs under the deck: no lid"}
 want("4a", run({"locate": LOC, "retain": [S1]}, HOLE), 0)
