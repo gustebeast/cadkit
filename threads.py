@@ -47,6 +47,7 @@ section) -- a wrong solid raises instead of reaching the printer. Any profile wo
 `helical_body` with its section; nobody sweeps a helix by hand.
 """
 
+import contextlib
 import math
 
 import cadquery as cq
@@ -161,26 +162,37 @@ def _half_turns(section, lead, zc, n, lefthand=False):
     this module is made here and nowhere else."""
     h = lead / 2.0
     rs = [r for r, _ in _polygon(section)]
-    wp = cq.Workplane("XZ").moveTo(section[0][0], zc + section[0][1])
-    for seg in section[1:]:
-        if seg[0] == "arc":
-            wp = wp.threePointArc((seg[1][0], zc + seg[1][1]), (seg[2][0], zc + seg[2][1]))
-        else:
-            wp = wp.lineTo(seg[0], zc + seg[1])
-    # THE SPINE IS WELL OUTSIDE THE SECTION: a whole lead past its largest radius. With the
-    # helix running through the section, or (on a steep multi-start lead) only just outside
-    # it, the sweep is still valid but its two end faces are not exact copies of each other:
-    # the glue then joins nothing and hands back the half-turns as separate solids. Found
-    # on the Tr8 rod and on a 4-start thread, 2026-12-03; 48 sections tested at this rule.
-    hx = cq.Wire.makeHelix(pitch=lead, height=h, radius=max(rs) + lead,
-                           center=cq.Vector(0, 0, zc), lefthand=lefthand)
-    half = wp.close().sweep(cq.Workplane("XY").add(hx), isFrenet=True).val()
-    if not half.isValid():
-        raise RuntimeError("helical_body: the half-turn sweep is invalid (does the section cross itself?)")
+
+    def profile():
+        wp = cq.Workplane("XZ").moveTo(section[0][0], zc + section[0][1])
+        for seg in section[1:]:
+            if seg[0] == "arc":
+                wp = wp.threePointArc((seg[1][0], zc + seg[1][1]), (seg[2][0], zc + seg[2][1]))
+            else:
+                wp = wp.lineTo(seg[0], zc + seg[1])
+        return wp.close()
+
     sgn = -1.0 if lefthand else 1.0
     o, zax = cq.Vector(0, 0, 0), cq.Vector(0, 0, 1)
-    return _glue([half.rotate(o, zax, sgn * 180.0 * k).translate(cq.Vector(0, 0, k * h))
-                  for k in range(n)])
+    # THE SPINE IS OUTSIDE THE SECTION, AND AS CLOSE AS WILL GLUE. With the helix running
+    # through the section, or (on a steep multi-start lead) only just outside it, the sweep
+    # is still valid but its two end faces are not exact copies of each other: the glue
+    # then joins nothing and hands back the half-turns as separate solids. So the nearest
+    # spine is tried first and the next only if the pieces did not become ONE solid. Nearest
+    # first because a far spine, though it always glued (48 sections), gives surfaces that
+    # later booleans on the part choke on: public-steel-guitar's collar built in 5 s at
+    # +0.5 and threw inside OCCT at +1.2 and beyond (2026-12-03).
+    for out_by in (0.5, lead / 2.0, lead, 3.0 * lead):
+        hx = cq.Wire.makeHelix(pitch=lead, height=h, radius=max(rs) + out_by,
+                               center=cq.Vector(0, 0, zc), lefthand=lefthand)
+        half = profile().sweep(cq.Workplane("XY").add(hx), isFrenet=True).val()
+        if not half.isValid():
+            continue
+        body = _glue([half.rotate(o, zax, sgn * 180.0 * k).translate(cq.Vector(0, 0, k * h))
+                      for k in range(n)])
+        if len(body.Solids()) == 1:
+            return body
+    raise RuntimeError("helical_body: the half-turns did not glue into one solid (does the section cross itself?)")
 
 
 def helical_body(section, lead, za, zb, z0=0.0, lefthand=False, core=None, tol=5e-4):
@@ -247,6 +259,27 @@ def helical_body(section, lead, za, zb, z0=0.0, lefthand=False, core=None, tol=5
         raise RuntimeError("helical_body: %.4f mm3 in %d solid(s), its section says %.4f (valid %s)" % (
             got, len(sols), want, out.isValid()))
     return cq.Workplane("XY").add(sols[0])
+
+
+@contextlib.contextmanager
+def no_clean():
+    """Inside this block CadQuery's booleans do not unify faces afterwards (as if every
+    union / cut / intersect were given clean=False). USE IT ROUND EVERYTHING DONE TO A PART
+    ONCE A THREAD IS IN IT -- or decorate the function that builds the part with it:
+
+        @no_clean()
+        def collar(): ...
+
+    The unify step (ShapeUpgrade_UnifySameDomain) HANGS on a body holding helical faces:
+    public-steel-guitar's plug sat for minutes in the first union after its threaded post
+    went in, and built valid in 1.5 s with the step skipped (2026-12-03). The un-unified
+    solid is valid, exports to STEP and slices the same. Nests; restores on the way out."""
+    real = cq.Shape.clean
+    cq.Shape.clean = lambda self: self
+    try:
+        yield
+    finally:
+        cq.Shape.clean = real
 
 
 def _thread_section(minor_d, major_d, spacing, starts=1, r_in=None, r_out=None):

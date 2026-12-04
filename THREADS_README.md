@@ -67,10 +67,12 @@ section. Things to know:
 - **The section must span one lead** with matching edges at `dz = ±lead/2`, and
   stay off the axis. For a solid rod pass `core=` (a plain cylinder fused down
   the middle, inside the section's plain wall).
-- **The sweep's spine must lie well outside the section** (a whole lead past its
-  largest radius; `helical_body` puts it there). With the helix through the
-  section, or only just outside it on a steep multi-start lead, the half-turns'
-  end faces are not exact copies and the glue joins nothing.
+- **The sweep's spine lies outside the section, as close as will glue.** With the
+  helix through the section, or only just outside it on a steep multi-start lead,
+  the half-turns' end faces are not exact copies and the glue joins nothing.
+  `helical_body` tries 0.5 outside first and steps further out only if the pieces
+  did not become one solid: a far spine always glues, but later booleans on the
+  part can fail on its surfaces.
 - **`cut_thread` / `cut_multistart_thread` replace the blank's skin.** Over the
   span, everything from 0.05 under the root outward is removed as a plain ring
   and a threaded sleeve is fused in. The span therefore comes out at exactly
@@ -186,6 +188,9 @@ span. `helical_body` removes the cause of all of those. What is left:
    `heal()`/ShapeFix a threaded part.** CadQuery's default post-boolean unify
    (`ShapeUpgrade_UnifySameDomain`) and OCCT's `ShapeFix` both crash or hang on
    the many-face helix. The un-unified solid exports to STEP and slices fine.
+   A part that goes on being built after its thread is in (a collar with a
+   threaded post, then holes) wraps that work in `with threads.no_clean():`, or
+   decorates its builder with `@threads.no_clean()`: the unify step hangs there.
 
 4. **Do not sweep a helix yourself.** Give `helical_body` the section.
 
