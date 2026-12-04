@@ -463,6 +463,12 @@ class _Namer:
     def function(self, f: types.FunctionType) -> str:
         mod = sys.modules.get(f.__module__)
         if not _in_project(f.__code__.co_filename):
+            inner = getattr(f, "__wrapped__", None)
+            if callable(inner):
+                # a library decorator's wrapper (functools.wraps, contextlib's ContextDecorator):
+                # key the function it wraps, or an edit to a decorated builder would hit its
+                # old entry and hand back a stale shape (2026-12-04)
+                return "wrapped(%s.%s;%s)" % (f.__module__, f.__qualname__, self.val(inner))
             _warn_name_keyed(f, f.__code__.co_filename)
             return "libfn:%s.%s" % (f.__module__, f.__qualname__)
         if id(f) in self.stack:
