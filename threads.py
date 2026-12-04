@@ -28,38 +28,29 @@ to cut a helical thread that OCCT won't silently mangle. Self-contained (only ne
                      length=14, z=z0, peak_h=3.75, over_lo=0.0), clean=False)
 
 PUBLIC cutters — reuse them, do NOT hand-roll a thread: `threaded_rod` (short
-internal/nut threads), `cut_thread` (long screw from a smooth blank),
+internal/nut threads), `cut_thread` (a screw from a smooth blank),
 `teardrop_thread_cutter` (sideways/horizontal female thread), and the MULTI-START
 family for quarter-turn caps — `multistart_rod` (nut cutter) and
 `cut_multistart_thread` (male), where `spacing` is the caliper ridge-to-ridge
-distance and each helix advances lead = spacing·starts per turn (a 4-start,
-spacing-4 thread closes 4 mm per quarter turn and its cross-section is identical
-to the proven pitch-4 profile). See THREADS_README.md for the whole story. The rules it bakes in (every violation is
-a SILENT failure — a smooth or half-filled rod, 0 solids, or a multi-minute hang —
-so ALWAYS probe the crest solid/void up Z; never trust the eye or `solids==1`):
+distance and each helix advances lead = spacing·starts per turn. See
+THREADS_README.md for the whole story.
 
-  * CUT helical valleys from a solid crest-Ø blank. Never union a ridge onto a core
-    (OCCT drops the core → a hollow spring).
-  * 45° flanks → self-supporting: a NUT prints with its axis VERTICAL, no support in
-    the bore; the screw side-prints well too. Needs depth = (major-minor)/2 ≤ pitch/2.
-  * The valley profile is a 4-POINT quad. Extra vertices make .cut() wipe the part.
-  * TILE a long helix in abutting, phase-aligned SEGMENTS (a single sweep is clean to
-    ~100 mm, then wipes to 0 solids). Segments must ABUT, not overlap (an overlapping
-    cut no-ops → the later span stays FILLED). Sweep AND blank heights must be whole
-    turns (a partial turn, or a sweep reaching the top of a non-whole-turn cylinder,
-    wipes the part).
-  * Cut the thread LAST and ALONE — booleans on the many-face thread are slow. Build
-    the smooth blank first; cut the thread; mill the flat AFTER (flat-before-thread
-    makes the full-helix cutter overlap the flat void → no-op → filled).
-  * Use clean=False on every thread boolean (the post-cut unify crashes) and do NOT
-    ShapeFix/heal the threaded parts (heal's unify chokes too). They export fine.
+EVERY HELIX GOES THROUGH ONE HELPER, `helical_body` (2026-12-03). A threaded body is
+built DIRECTLY: one lead of its meridian section, swept HALF a turn, repeated (each
+copy turned 180° and raised half a lead) and GLUED, then trimmed by two planes. OCCT
+is never asked to intersect a helical surface with a cylinder -- the step that failed
+silently (a smooth rod, a dropped ridge, a lost core) by length and phase. Half-turns
+meet face to face, exactly, which glue joins in a fraction of a second, and the
+result is held to its own arithmetic (Pappus: volume per lead = 2π·r̄·A of the
+section) -- a wrong solid raises instead of reaching the printer. Any profile works
+(arcs too), any length. A project's own helix (a spring seat, a custom groove) calls
+`helical_body` with its section; nobody sweeps a helix by hand.
 """
 
 import math
 
 import cadquery as cq
 
-_SEG_LEN = 72.0          # segment tile length: < the ~100 mm single-sweep limit, a multiple of common pitches
 _OVERSHOOT = 0.3         # radial overshoot of the valley past the crest (avoids a coincident cut face)
 _FUZZ = 0.005            # fuzzy-boolean tolerance for every thread cut: a whole-turn cutter's
                          # END PLANE often lands exactly on a blank feature plane (a crest→neck
@@ -113,43 +104,245 @@ def _valley_profile(minor_d, major_d, spacing, overshoot=_OVERSHOOT):
             (crest_r + overshoot, hw_out), (core_r, hw_root)]
 
 
-def thread_segments(minor_d, major_d, pitch, length, overshoot=_OVERSHOOT):
-    """A LIST of ABUTTING (non-overlapping) helical valley cutters, base at z=0,
-    tiling `length`. CUT THEM SEQUENTIALLY (`solid = solid.cut(seg)` in a loop) from
-    a crest-Ø blank; don't union them first (unioning the overlapping helices fills).
+# ── THE ONE HELIX HELPER ─────────────────────────────────────────────────────
+def _arc_pts(p0, pm, p1, n=64):
+    (x1, y1), (x2, y2), (x3, y3) = p0, pm, p1
+    d = 2 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
+    ux = ((x1 ** 2 + y1 ** 2) * (y2 - y3) + (x2 ** 2 + y2 ** 2) * (y3 - y1) + (x3 ** 2 + y3 ** 2) * (y1 - y2)) / d
+    uy = ((x1 ** 2 + y1 ** 2) * (x3 - x2) + (x2 ** 2 + y2 ** 2) * (x1 - x3) + (x3 ** 2 + y3 ** 2) * (x2 - x1)) / d
+    r = math.hypot(x1 - ux, y1 - uy)
+    a0, am, a1 = (math.atan2(y - uy, x - ux) for x, y in (p0, pm, p1))
+    ccw = (am - a0) % (2 * math.pi) <= (a1 - a0) % (2 * math.pi)
+    span = (a1 - a0) % (2 * math.pi) if ccw else -((a0 - a1) % (2 * math.pi))
+    return [(ux + r * math.cos(a0 + span * k / n), uy + r * math.sin(a0 + span * k / n)) for k in range(n + 1)]
 
-    Each is swept from a fresh short helix, rotated by the running phase
-    (360°·z0/pitch) and dropped at z0, so the valleys form ONE continuous single-
-    start thread across the seams. Valley = 4-point 45° trapezoid, inner edge at
-    minor_r (never reaches the core), width < pitch (turns never self-overlap)."""
-    r_mid = (minor_d + major_d) / 4.0
-    gpts = _valley_profile(minor_d, major_d, pitch, overshoot)
-    segs = []
-    for i in range(int(math.ceil(length / _SEG_LEN))):
-        z0 = i * _SEG_LEN
-        need = min(_SEG_LEN, length - z0)         # ABUT (no overlap — overlap no-ops the cut)
-        if need <= 1e-6:
+
+def _polygon(section):
+    """The section as points only (arcs sampled): for its area, centroid and extents."""
+    pts = [tuple(section[0])]
+    for seg in section[1:]:
+        pts += _arc_pts(pts[-1], seg[1], seg[2])[1:] if seg[0] == "arc" else [tuple(seg)]
+    return pts
+
+
+def _area_rbar(pts):
+    a = cr = 0.0
+    for (r0, z0), (r1, z1) in zip(pts, pts[1:] + pts[:1]):
+        c = r0 * z1 - r1 * z0
+        a += c
+        cr += (r0 + r1) * c
+    return abs(a) / 2.0, cr / (3.0 * a)
+
+
+def _glue(shapes):
+    from OCP.BOPAlgo import BOPAlgo_GlueFull
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.TopTools import TopTools_ListOfShape
+    if len(shapes) == 1:
+        return shapes[0]
+    a, t = TopTools_ListOfShape(), TopTools_ListOfShape()
+    a.Append(shapes[0].wrapped)
+    for s in shapes[1:]:
+        t.Append(s.wrapped)
+    op = BRepAlgoAPI_Fuse()
+    op.SetArguments(a)
+    op.SetTools(t)
+    op.SetGlue(BOPAlgo_GlueFull)
+    op.SetRunParallel(True)
+    op.Build()
+    if not op.IsDone():
+        raise RuntimeError("helical_body: gluing the half-turns failed")
+    return cq.Shape.cast(op.Shape())
+
+
+def _half_turns(section, lead, zc, n, lefthand=False):
+    """`n` half-turns of `section` screwed about +Z, glued end to end: ONE shape. The first
+    starts in the XZ plane (+X side) with the section's dz 0 at z = zc. Everything helical in
+    this module is made here and nowhere else."""
+    h = lead / 2.0
+    rs = [r for r, _ in _polygon(section)]
+    wp = cq.Workplane("XZ").moveTo(section[0][0], zc + section[0][1])
+    for seg in section[1:]:
+        if seg[0] == "arc":
+            wp = wp.threePointArc((seg[1][0], zc + seg[1][1]), (seg[2][0], zc + seg[2][1]))
+        else:
+            wp = wp.lineTo(seg[0], zc + seg[1])
+    # THE SPINE IS WELL OUTSIDE THE SECTION: a whole lead past its largest radius. With the
+    # helix running through the section, or (on a steep multi-start lead) only just outside
+    # it, the sweep is still valid but its two end faces are not exact copies of each other:
+    # the glue then joins nothing and hands back the half-turns as separate solids. Found
+    # on the Tr8 rod and on a 4-start thread, 2026-12-03; 48 sections tested at this rule.
+    hx = cq.Wire.makeHelix(pitch=lead, height=h, radius=max(rs) + lead,
+                           center=cq.Vector(0, 0, zc), lefthand=lefthand)
+    half = wp.close().sweep(cq.Workplane("XY").add(hx), isFrenet=True).val()
+    if not half.isValid():
+        raise RuntimeError("helical_body: the half-turn sweep is invalid (does the section cross itself?)")
+    sgn = -1.0 if lefthand else 1.0
+    o, zax = cq.Vector(0, 0, 0), cq.Vector(0, 0, 1)
+    return _glue([half.rotate(o, zax, sgn * 180.0 * k).translate(cq.Vector(0, 0, k * h))
+                  for k in range(n)])
+
+
+def helical_body(section, lead, za, zb, z0=0.0, lefthand=False, core=None, tol=5e-4):
+    """THE helix helper: the solid `section` x helix, EXACTLY za..zb, about +Z.
+
+    section   ONE LEAD of the body's meridian section in (r, dz), dz running -lead/2..+lead/2:
+              [(r, dz), (r, dz) | ("arc", (r, dz) mid, (r, dz) end), ...], closed back to its
+              start. Its edges at dz = -lead/2 and +lead/2 span the SAME radii, so each turn
+              joins the next. Plain wall and thread form together: a rod's section runs from an
+              inner radius out to the thread's profile; a nut's from the profile out to an
+              outer radius. Any profile (trapezoid, arc, several starts in one lead).
+    lead      the helix's advance per turn (the pitch, for one start).
+    z0        the phase: in the XZ plane (+X side) the section's dz 0 sits at z0 + k lead.
+    core      a radius: fuse a plain cylinder of it down the middle, for a SOLID rod. It must
+              lie inside the section's plain wall (above its inner radius, below every root).
+              A section cannot reach r = 0 itself.
+
+    Returns ONE solid as a Workplane. It is checked against its own arithmetic -- a screw-swept
+    section holds 2 pi r_bar A per lead (Pappus), plus the core -- and RAISES when the solid is
+    not that (relative `tol`: a swept arc is ~2e-4 off, a lost ridge is percents), instead of
+    handing back a wrong thread.
+
+    HOW. The section is swept HALF a turn; that piece is copied, each copy turned 180 deg and
+    raised half a lead, and the copies are GLUED (they meet face to face, exactly). Two planes
+    trim the ends, the start angle chosen so neither lies on a seam. OCCT never intersects a
+    helical surface with a cylinder, which is the step that failed silently in the cut-a-valley
+    method."""
+    za, zb = min(za, zb), max(za, zb)
+    h = lead / 2.0
+    pts = _polygon(section)
+    zs = [z for _, z in pts]
+    rs = [r for r, _ in pts]
+    if abs(min(zs) + h) > 1e-9 or abs(max(zs) - h) > 1e-9:
+        raise ValueError("helical_body: the section must span one lead, dz -lead/2..+lead/2")
+    if min(rs) <= 0.0:
+        raise ValueError("helical_body: the section must stay off the axis (r > 0); pass `core` for a solid rod")
+    sgn = -1.0 if lefthand else 1.0
+    # seams sit every half lead from the start: keep both trim planes off them
+    phi = 0.0
+    for f in (0.0, 0.25, 0.5, 0.125, 0.375):
+        if all(0.15 < ((zt - z0 - f * h - h) / h) % 1.0 < 0.85 for zt in (za, zb)):
+            phi = f
             break
-        h = math.ceil(need / pitch - 1e-6) * pitch   # whole turns (a partial turn wipes the part)
-        seg = cq.Workplane("XZ").polyline(gpts).close().sweep(cq.Workplane("XY").add(
-            cq.Wire.makeHelix(pitch=pitch, height=h, radius=r_mid)), isFrenet=True)
-        segs.append(seg.rotate((0, 0, 0), (0, 0, 1), 360.0 * z0 / pitch).translate((0, 0, z0)))
-    return segs
+    off = phi * h
+    zc = z0 + off + (math.floor((za - z0 - off) / lead) - 1) * lead
+    n = math.ceil((zb + lead - zc) / h) + 1
+    body = _half_turns(section, lead, zc, n, lefthand)
+    body = body.rotate(cq.Vector(0, 0, 0), cq.Vector(0, 0, 1), sgn * 180.0 * phi)
+    r_lo, r_hi = max(0.0, min(rs) - 1.0), max(rs) + 1.0
+    trim = cq.Solid.makeCylinder(r_hi, zb - za, cq.Vector(0, 0, za))
+    if r_lo > 0:
+        trim = trim.cut(cq.Solid.makeCylinder(r_lo, zb - za, cq.Vector(0, 0, za)))
+    out = body.intersect(trim)
+    A, rbar = _area_rbar(pts)
+    want = 2 * math.pi * rbar * A * (zb - za) / lead
+    if core is not None:
+        if not min(rs) < core:
+            raise ValueError("helical_body: the core (%.3f) must overlap the section's inner radius (%.3f)" % (core, min(rs)))
+        out = out.fuse(cq.Solid.makeCylinder(core, zb - za, cq.Vector(0, 0, za)))
+        want += math.pi * min(rs) ** 2 * (zb - za)
+    sols = out.Solids()
+    got = sum(s.Volume() for s in sols)
+    if not (len(sols) == 1 and out.isValid() and abs(got - want) <= tol * want):
+        raise RuntimeError("helical_body: %.4f mm3 in %d solid(s), its section says %.4f (valid %s)" % (
+            got, len(sols), want, out.isValid()))
+    return cq.Workplane("XY").add(sols[0])
+
+
+def _thread_section(minor_d, major_d, spacing, starts=1, r_in=None, r_out=None):
+    """One lead of a 45 deg trapezoid thread's section: a ROD's (r_in up to the profile) or, with
+    r_out, a NUT's (the profile out to r_out). Valleys (of the rod) centred at
+    dz = -lead/2 + spacing/2 + j spacing."""
+    core_r, crest_r = minor_d / 2.0, major_d / 2.0
+    depth = crest_r - core_r
+    if depth > spacing / 2.0 + 1e-6:
+        raise ValueError(
+            f"thread depth {depth:.2f} > spacing/2 {spacing / 2:.2f}: 45° flanks "
+            f"need depth ≤ spacing/2. Raise the spacing or the minor Ø.")
+    lead = spacing * starts
+    hw_root = max(0.0, (spacing - 2.0 * depth) / 4.0)
+    hw_c = hw_root + depth
+    prof = [(crest_r, -lead / 2.0)]
+    for j in range(starts):
+        c = -lead / 2.0 + spacing / 2.0 + j * spacing
+        prof += [(crest_r, c - hw_c), (core_r, c - hw_root), (core_r, c + hw_root), (crest_r, c + hw_c)]
+    prof.append((crest_r, lead / 2.0))
+    if r_out is None:
+        pts = [(r_in, -lead / 2.0)] + prof + [(r_in, lead / 2.0)]
+    else:
+        pts = [(r_out, -lead / 2.0)] + prof + [(r_out, lead / 2.0)]
+    out = []
+    for p in pts:
+        if not out or math.hypot(p[0] - out[-1][0], p[1] - out[-1][1]) > 1e-9:
+            out.append(p)
+    return out
+
+
+def _rod(minor_d, major_d, spacing, starts, za, zb, zphase):
+    """A SOLID threaded rod over exactly za..zb, a valley centre in the XZ plane at zphase
+    (+ k spacing)."""
+    core_r = minor_d / 2.0
+    r_in = min(1.0, core_r / 2.0)
+    lead = spacing * starts
+    return helical_body(_thread_section(minor_d, major_d, spacing, starts, r_in=r_in), lead, za, zb,
+                        z0=zphase + lead / 2.0 - spacing / 2.0, core=r_in + min(0.5, (core_r - r_in) / 2.0))
+
+
+_SKIN = 0.1              # _rethread: the new thread reaches this far under the root into the blank
+
+
+def _rethread(blank, minor_d, major_d, spacing, starts, za, zb, zphase):
+    """The blank with its skin over za..zb REPLACED by thread: everything from just under the
+    root outward is cut away as a plain ring (planes and cylinders only), and a threaded
+    sleeve made by helical_body is fused in its place. What is inside the root -- a core, a
+    bore -- is not touched. Checked by volume."""
+    core_r, crest_r = minor_d / 2.0, major_d / 2.0
+    if core_r <= 2.0 * _SKIN:
+        raise ValueError("thread root too small to cut into a blank; build it with threaded_rod")
+    r_cut, r_in = core_r - _SKIN / 2.0, core_r - _SKIN
+    lead = spacing * starts
+
+    def ring(r0, r1):
+        return (cq.Workplane("XY").workplane(offset=za).circle(r1).circle(r0).extrude(zb - za))
+    bare = blank.cut(ring(r_cut, crest_r + 1.0), clean=False)
+    sleeve = helical_body(_thread_section(minor_d, major_d, spacing, starts, r_in=r_in), lead, za, zb,
+                          z0=zphase + lead / 2.0 - spacing / 2.0)
+    # fuzzy: the sleeve's end planes lie on the ring cut's. An exact union there came out
+    # 1.25 mm3 too big under a flange (caught by the volume check below, 2026-12-03)
+    out = bare.union(sleeve, clean=False, tol=_FUZZ)
+    shared = bare.intersect(ring(r_in, r_cut), clean=False)
+    want = bare.val().Volume() + sleeve.val().Volume() - sum(s.Volume() for s in shared.solids().vals())
+    got = out.val().Volume()
+    if not (out.val().isValid() and len(out.solids().vals()) == len(bare.solids().vals())
+            and abs(got - want) <= 1e-4 * want):
+        raise RuntimeError("thread: the threaded sleeve did not fuse to the blank (%.3f mm3, expected %.3f)" % (got, want))
+    return out
+
+
+def thread_segments(minor_d, major_d, pitch, length, overshoot=_OVERSHOOT):
+    """LEGACY (prefer `threaded_rod` / `cut_thread`, which never cut a helix from anything).
+    A LIST holding the helical VALLEY cutter, base at z=0, covering `length` rounded UP to
+    whole turns: `solid = solid.cut(seg, clean=False)` for each. The valley is the 4-point 45°
+    trapezoid, inner edge at minor_r, reaching `overshoot` past the crest. Made by the same
+    glued half-turns as everything else, so the cutter itself is always sound; cutting it
+    from a blank is still a helix-against-cylinder boolean, the step that can fail silently."""
+    gpts = _valley_profile(minor_d, major_d, pitch, overshoot)
+    turns = math.ceil(length / pitch - 1e-6)
+    return [cq.Workplane("XY").add(_half_turns(gpts, pitch, 0.0, 2 * turns))]
 
 
 def threaded_rod(minor_d, major_d, pitch, length, z=0.0, overshoot=_OVERSHOOT,
                  bevel_ends=True):
-    """A self-supporting 45° threaded ROD (crest-Ø solid with the valleys cut) plus
-    lead-in chamfers at both ends. Use for SHORT rods, nut cutters and coupons. For a
-    long screw, build a blank and use cut_thread() instead. The rod height is rounded
-    UP to a whole turn (a non-whole-turn cylinder wipes when the helix reaches its
-    top); the ~pitch of extra is a harmless lead-in / cuts air above the mating part."""
+    """A self-supporting 45° threaded ROD plus lead-in chamfers at both ends: a male
+    thread, or (bevel_ends=False) a nut cutter. Built directly by `helical_body`, any
+    length. The rod height is rounded UP to a whole turn (kept from the old method, so
+    parts do not change: the ~pitch of extra is a harmless lead-in / cuts air above the
+    mating part). A valley's centre sits in the XZ plane (+X side) at z + k·pitch.
+    `overshoot` is no longer used (nothing is cut); it is accepted so old calls still run."""
     core_r = minor_d / 2.0
     crest_r = major_d / 2.0
     H = math.ceil(length / pitch - 1e-6) * pitch
-    rod = _cyl(2.0 * crest_r, H)
-    for seg in thread_segments(minor_d, major_d, pitch, H, overshoot):
-        rod = rod.cut(seg, clean=False, tol=_FUZZ)
+    rod = _rod(minor_d, major_d, pitch, 1, 0.0, H, 0.0)
     if not bevel_ends:
         # A NUT CUTTER wants full crest right to its ends: the bevels below taper the
         # rod down to the minor Ø, and cutting that from a blank leaves the mating
@@ -219,57 +412,24 @@ def teardrop_thread_cutter(minor_d, major_d, pitch, length, z=0.0, peak_h=None,
     return threaded_rod(minor_d, major_d, pitch, length, z=z).union(peak, clean=False)
 
 
-def _wider_than_crest(blank, major_d, z_probe):
-    """True if the axis-centered `blank` has material just BEYOND the crest Ø
-    on the ring at z_probe — the geometry that makes a helix cutter collide
-    and the whole thread cut silently no-op."""
-    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
-    from OCP.gp import gp_Pnt
-    from OCP.TopAbs import TopAbs_IN, TopAbs_ON
-    shape = blank.val().wrapped if hasattr(blank, "val") else blank.wrapped
-    r = major_d / 2.0 + 0.05
-    for k in range(8):
-        a = 2.0 * math.pi * k / 8.0
-        c = BRepClass3d_SolidClassifier(
-            shape, gp_Pnt(r * math.cos(a), r * math.sin(a), z_probe), 1e-6)
-        if c.State() in (TopAbs_IN, TopAbs_ON):
-            return True
-    return False
-
-
 def cut_thread(blank, minor_d, major_d, pitch, length, z=0.0, allow_wider_above=False):
-    """Subtract a self-supporting thread from an existing SMOOTH `blank` solid, over a
-    whole number of turns starting at height z. Build the blank fully smooth first
-    (crest-Ø rod + shaft + head), call this, THEN mill any flat afterwards — the flat
-    must come after the thread, or the full-helix cutter overlaps the flat void and the
-    cut no-ops. The span is rounded DOWN to a whole turn so the thread ends inside the
-    blank (overshooting into a smaller-Ø shaft above grazes it and leaves a thin
-    degenerate face). GUARDED: raises if the span's top runs into blank material wider
-    than major_d (e.g. a screw head) — that collision used to no-op SILENTLY and only
-    show up on the printed part (axle-screw bug, 2026-07-26). That check is a
-    conservative PROXIMITY test — it asks whether wider material sits just above the
-    span, not whether the cutter actually reaches it — so it can fire on a geometry
-    whose thread cuts perfectly well (a drive flange directly above a whole-turn span:
-    public-steel-guitar's knee-lever backstop, probed 2026-08-12, radius undulating
-    the full root..crest 0.76 at every sampled height). For those, pass
-    ``allow_wider_above=True`` — but PROBE FIRST. A silent no-op looks like a smooth
-    rod and reaches the printer. Returns the threaded solid (un-healed; keep
-    clean=False)."""
+    """Give an existing SMOOTH `blank` a self-supporting male thread over a whole number of
+    turns starting at height z (the span is rounded DOWN to a whole turn, as it always was).
+    Build the blank fully smooth first (crest-Ø rod + shaft + head), call this, THEN mill
+    any flat afterwards.
+
+    Nothing helical is cut from the blank. Its skin over the span -- from just under the
+    root outward -- is removed as a plain ring and a threaded sleeve from `helical_body`
+    is fused in its place, so the span comes out as exactly the thread form at major_d
+    whatever the blank was there, and a core or a bore inside the root is left alone. The
+    result is checked by volume and raises if the sleeve did not fuse.
+
+    Material wider than the crest directly above the span (a screw head, a flange) is no
+    longer a hazard: the old helix cutter collided with it and the cut silently did
+    nothing, which is what `allow_wider_above` was for. The argument is still accepted and
+    does nothing. Returns the threaded solid (un-healed; keep clean=False)."""
     turns_len = math.floor(length / pitch + 1e-6) * pitch
-    if not allow_wider_above and _wider_than_crest(blank, major_d, z + turns_len + 0.05):
-        raise ValueError(
-            f"cut_thread span [{z}, {z + turns_len}] runs into blank material wider "
-            f"than major_d {major_d} just above its end — the helix cutter would "
-            f"collide with that mass and the whole cut silently no-ops. End the span "
-            f"inside the crest section or against a SUB-MINOR neck below the wider "
-            f"feature (see the axle-screw pattern). If you have PROBED this exact "
-            f"geometry and the thread really does cut (radius undulating root..crest "
-            f"at every sampled height), pass allow_wider_above=True — the check is a "
-            f"conservative proximity test, not proof of collision.")
-    out = blank
-    for seg in thread_segments(minor_d, major_d, pitch, turns_len):
-        out = out.cut(seg.translate((0.0, 0.0, z)), clean=False, tol=_FUZZ)
-    return out
+    return _rethread(blank, minor_d, major_d, pitch, 1, z, z + turns_len, z)
 
 
 def cut_step_lead(solid, minor_d, bore_d, z_step, sub=0.2, clean=True):
@@ -299,52 +459,29 @@ def cut_step_lead(solid, minor_d, bore_d, z_step, sub=0.2, clean=True):
 
 
 def multistart_valleys(minor_d, major_d, spacing, starts, length, z=0.0):
-    """Valley cutters for a STARTS-start thread COVERING [z, z+length], all
-    starts. Sweep heights are WHOLE turns of the LEAD (rule 5), so the sweeps
-    RUN OUT upward past z+length — the region above must be air or a
-    sub-minor-Ø section. Below z they extend only ~one groove half-width
-    (thread run-in — plan for the shallow helical notch it leaves in a
-    shoulder). CUT SEQUENTIALLY with clean=False; never union the cutters.
-    Phase is 360°·z/lead + 360°·i/starts, so geometry is position-independent
-    and chunks of long threads stay continuous across seams."""
+    """LEGACY (prefer `multistart_rod` / `cut_multistart_thread`). Valley cutters for a
+    STARTS-start thread COVERING [z, z+length], one per start, each a whole number of
+    leads tall, so they RUN OUT upward past z+length — the region above must be air or a
+    sub-minor-Ø section. Below z they extend only ~one groove half-width. CUT
+    SEQUENTIALLY with clean=False; never union the cutters. Phase is 360°·z/lead +
+    360°·i/starts, so geometry is position-independent."""
     lead = spacing * starts
-    if lead > _SEG_LEN:
-        raise ValueError(
-            f"lead {lead} > {_SEG_LEN}: one whole turn exceeds the single-sweep "
-            f"limit — reduce starts or spacing")
     gpts = _valley_profile(minor_d, major_d, spacing)
-    r_mid = (minor_d + major_d) / 4.0
-    seg_len = math.floor(_SEG_LEN / lead) * lead          # whole leads per sweep
-    segs = []
-    z0 = 0.0
-    while z0 < length - 1e-6:
-        h = min(seg_len, math.ceil((length - z0) / lead - 1e-6) * lead)
-        sweep = (cq.Workplane("XZ").polyline(gpts).close()
-                 .sweep(cq.Workplane("XY").add(
-                     cq.Wire.makeHelix(pitch=lead, height=h, radius=r_mid)),
-                     isFrenet=True))
-        for i in range(starts):
-            segs.append(sweep
-                        .rotate((0, 0, 0), (0, 0, 1),
-                                360.0 * (z + z0) / lead + 360.0 * i / starts)
-                        .translate((0, 0, z + z0)))
-        z0 += h
-    return segs
+    turns = math.ceil(length / lead - 1e-6)
+    sweep = cq.Workplane("XY").add(_half_turns(gpts, lead, 0.0, 2 * turns))
+    return [sweep.rotate((0, 0, 0), (0, 0, 1), 360.0 * z / lead + 360.0 * i / starts)
+            .translate((0, 0, z)) for i in range(starts)]
 
 
 def multistart_rod(minor_d, major_d, spacing, starts, length, z=0.0, bevel=2.0):
     """A STARTS-start threaded ROD over EXACTLY [z, z+length] — no whole-turn
     height rounding, because a quarter-turn nut band is much shorter than one
-    lead. The valley sweeps are based a spacing below the rod and pass
-    THROUGH both rod faces, running out in air: rule 5's failure mode is a
-    sweep ENDING at a blank face, not passing through it (validated by crest
-    probes in superglue-cap). Use as a NUT CUTTER
+    lead. Built directly by `helical_body` (one lead of section holding all the
+    starts). A valley's centre sits in the XZ plane at every whole multiple of
+    `spacing` in z, wherever the rod is. Use as a NUT CUTTER
     (`body.cut(rod, clean=False)`); `bevel` (mm, 0 to skip) cuts a conical
     lead-in at the BOTTOM end — the mouth."""
-    rod = _cyl(major_d, length, z=z)
-    for seg in multistart_valleys(minor_d, major_d, spacing, starts,
-                                  length + 2.0 * spacing, z=z - spacing):
-        rod = rod.cut(seg, clean=False, tol=_FUZZ)
+    rod = _rod(minor_d, major_d, spacing, starts, z, z + length, 0.0)
     if bevel:
         core_r, brim = minor_d / 2.0, major_d / 2.0 + 1.0
         bot = _cyl(2 * brim, bevel, z=z).cut(_cone(2 * core_r, 2 * brim, bevel, z))
@@ -353,23 +490,9 @@ def multistart_rod(minor_d, major_d, spacing, starts, length, z=0.0, bevel=2.0):
 
 
 def cut_multistart_thread(blank, minor_d, major_d, spacing, starts, length, z=0.0):
-    """Subtract a STARTS-start MALE thread from a SMOOTH `blank` over
-    [z, z+length]. Same contract as cut_thread — build the blank fully smooth
-    first, cut the thread LAST, mill any flat after — plus the multistart
-    run-out rules from multistart_valleys: a shallow helical notch a groove
-    half-width below z, and whole-lead run-out above z+length (air or
-    sub-minor-Ø only up there — GUARDED: raises if that run-out zone holds
-    blank material wider than major_d, the silent-no-op collision).
-    Returns the threaded solid (un-healed)."""
-    lead = spacing * starts
-    for zp in (z + length + 0.05, z + length + lead - 0.05):
-        if _wider_than_crest(blank, major_d, zp):
-            raise ValueError(
-                f"cut_multistart_thread: the whole-lead run-out zone above the span "
-                f"(z {z + length}..{z + length + lead}) holds blank material wider "
-                f"than major_d {major_d} — the sweeps would collide there and the "
-                f"cut silently no-ops. Keep that zone air or ≤ sub-minor Ø.")
-    out = blank
-    for seg in multistart_valleys(minor_d, major_d, spacing, starts, length, z=z):
-        out = out.cut(seg, clean=False, tol=_FUZZ)
-    return out
+    """Give a SMOOTH `blank` a STARTS-start MALE thread over EXACTLY [z, z+length]:
+    its skin there is replaced by a threaded sleeve from `helical_body` (see
+    cut_thread). Build the blank smooth first, thread it LAST, mill any flat after.
+    Nothing runs out above or below the span any more. Returns the threaded solid
+    (un-healed)."""
+    return _rethread(blank, minor_d, major_d, spacing, starts, z, z + length, 0.0)
