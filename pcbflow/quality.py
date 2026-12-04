@@ -139,6 +139,10 @@ HINT = {
     "A34": "move the part apart: to the medium-density spacing always (JLC will not assemble "
            "high density); to JLC's recommended figure unless a datasheet places it at the pin, "
            "then waive that pair citing the IC's layout section",
+    "A35": "declare notes['mounting']: what stops the board each way in x, y and z, and what keeps "
+           "it there -- printed plastic first, a neighbouring part that has its own screws next, "
+           "one screw through the board last; a second screw only with a reason (a position the "
+           "plastic cannot hold to its tolerance)",
     "A22": "put a ground way between them: order the connector power, ground, data (and "
            "its mirror on a wider housing), the same on every lead of the family",
 }
@@ -170,6 +174,8 @@ HARD = {
     "A24": ("",),
     "A25": ("",),
     "A34": ("medium density",),
+    "A35": ("declares no mounting", "is not located", "nothing keeps it", "no hole at",
+            "does not say what", "is not one of"),
     "A16": ("steady-state worst case", "can make NO CLAIM",
             "no worst-case voltage is declared", "NO voltage rating is declared",
             "states no `max`", "with no `src`", "gives no `why`"),
@@ -3475,6 +3481,126 @@ def supply_pin_coverage(ctx):
         else:
             out.append((ref, False, "%s has pins on power nets (%s) but no supply_pins entry: A2 "
                                     "cannot tell its supplies from its straps" % (ref, ", ".join(sorted(ics[ref])[:6]))))
+    return out
+
+
+MOUNT_BY = ("plastic", "part", "screw")
+MOUNT_HOLE_TOL = 0.30        # a declared screw's xy against the board's hole, mm
+MOUNT_HOLE_MIN = 2.0         # the least hole a screw passes through, mm
+
+
+def _mount_holes(ctx):
+    """[(x, y, d)] of the holes a screw could pass: notes cutouts and mounting_holes (the
+    board's own frame, as placements are)."""
+    out = []
+    for c in ctx.notes.get("cutouts") or ():
+        if isinstance(c, dict) and c.get("xy") and float(c.get("d", 0.0)) >= MOUNT_HOLE_MIN:
+            out.append((float(c["xy"][0]), float(c["xy"][1]), float(c["d"])))
+    for h in ctx.notes.get("mounting_holes") or ():
+        try:
+            x, y = float(h[0]), float(h[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        d = float(h[2]) if len(h) > 2 else MOUNT_HOLE_MIN
+        if d >= MOUNT_HOLE_MIN:
+            out.append((x, y, d))
+    return out
+
+
+@rule("A35")
+def mounting_declared(ctx):
+    """The board says how it is held in its place, and the least hardware does it (owner
+    2026-12-03): notes mounting = {"into", "locate": {"x","y","z": {"by", "play"}}, "retain":
+    [{"by": plastic|part|screw, "what", "xy"|"ref", "why"}], "critical_mm", "screws_why"}.
+    Plastic first, then a neighbouring part held by its own screws, then ONE screw through the
+    board; more than one only with a reason. Where the position is critical (critical_mm), each
+    of x and y is held to it by the plastic's declared play, or by two screws."""
+    m = ctx.notes.get("mounting")
+    if not isinstance(m, dict) or not m:
+        return [("mounting", False, "the board declares no mounting: nothing says what holds it "
+                                    "in its place, or that anything does")]
+    out = []
+    loc = m.get("locate") or {}
+    play = {}
+    for ax in ("x", "y", "z"):
+        e = loc.get(ax)
+        if isinstance(e, str):
+            e = {"by": e}
+        if not isinstance(e, dict) or not str(e.get("by", "")).strip():
+            out.append(("locate " + ax, False, "the board is not located in %s: name the feature "
+                                               "that stops it each way along that axis" % ax))
+            continue
+        play[ax] = e.get("play")
+        out.append(("locate " + ax, True, "%s: %s%s" % (
+            ax, e["by"], "" if e.get("play") is None else " (%.2f mm play)" % float(e["play"]))))
+    ret = [r for r in (m.get("retain") or ()) if isinstance(r, dict)]
+    if not ret:
+        out.append(("retain", False, "nothing keeps it there: declare what stops the board "
+                                     "leaving the way it went in"))
+    holes = _mount_holes(ctx)
+    screws = []
+    for i, r in enumerate(ret):
+        by, what = str(r.get("by", "")), str(r.get("what", "")).strip()
+        subj = "retain %d" % (i + 1)
+        if by not in MOUNT_BY:
+            out.append((subj, False, "retain %d: '%s' is not one of %s" % (i + 1, by, " / ".join(MOUNT_BY))))
+            continue
+        if not what:
+            out.append((subj, False, "retain %d (%s) does not say what holds the board" % (i + 1, by)))
+            continue
+        if by != "screw":
+            out.append((subj, True, "%s: %s" % (by, what)))
+            continue
+        screws.append(r)
+        ok_hole = False
+        if r.get("ref"):
+            f = ctx.fps.get(str(r["ref"]))
+            ok_hole = bool(f) and any(
+                pcbnew.ToMM(q.GetDrillSize().x) >= MOUNT_HOLE_MIN for q in f.Pads())
+            where = str(r["ref"])
+        elif r.get("xy"):
+            x, y = float(r["xy"][0]), float(r["xy"][1])
+            ok_hole = any(math.hypot(x - hx, y - hy) <= MOUNT_HOLE_TOL for hx, hy, _d in holes)
+            where = "(%.2f, %.2f)" % (x, y)
+        else:
+            where = "an undeclared place"
+        if not ok_hole:
+            out.append((subj, False, "retain %d: a screw (%s) with no hole at %s -- give its xy "
+                                     "on a declared cutout / mounting hole, or the ref of the "
+                                     "footprint it passes through" % (i + 1, what, where)))
+        elif not str(r.get("why", "")).strip():
+            out.append((subj, False, "retain %d: a screw (%s) at %s with no `why` -- say what "
+                                     "plastic or a neighbouring part cannot do here" % (i + 1, what, where)))
+        else:
+            out.append((subj, True, "screw at %s: %s -- %s" % (where, what, r["why"])))
+    if len(screws) > 1:
+        why = str(m.get("screws_why", "")).strip()
+        if why:
+            out.append(("screws", True, "%d screws: %s" % (len(screws), why)))
+        else:
+            out.append(("screws", False, "%d screws through the board and no `screws_why`: one is "
+                                         "the most a board should need; say what the second is "
+                                         "for" % len(screws)))
+    crit = m.get("critical_mm")
+    if crit is not None:
+        crit = float(crit)
+        for ax in ("x", "y"):
+            if ax not in play:
+                continue
+            p = play[ax]
+            if len(screws) >= 2:
+                out.append(("critical " + ax, True, "%s held by %d screws (position critical to "
+                                                    "%.2f mm)" % (ax, len(screws), crit)))
+            elif p is None:
+                out.append(("critical " + ax, False, "the position is critical to %.2f mm and the "
+                                                     "%s locator states no `play`" % (crit, ax)))
+            elif float(p) > crit + 1e-9:
+                out.append(("critical " + ax, False, "the position is critical to %.2f mm and the "
+                                                     "plastic leaves %.2f in %s: tighten the fit, "
+                                                     "or hold it with two screws" % (crit, float(p), ax)))
+            else:
+                out.append(("critical " + ax, True, "%s: %.2f mm play inside the %.2f the position "
+                                                    "needs" % (ax, float(p), crit)))
     return out
 
 
