@@ -189,8 +189,9 @@ span. `helical_body` removes the cause of all of those. What is left:
    (`ShapeUpgrade_UnifySameDomain`) and OCCT's `ShapeFix` both crash or hang on
    the many-face helix. The un-unified solid exports to STEP and slices fine.
    A part that goes on being built after its thread is in (a collar with a
-   threaded post, then holes) wraps that work in `with threads.no_clean():`, or
-   decorates its builder with `@threads.no_clean()`: the unify step hangs there.
+   threaded post, then holes) wraps that work in `with threads.no_clean():`; the
+   unify step hangs there. (Not as a decorator on a `cadkit.kept` builder: kept
+   then cannot see what the builder calls.)
 
 4. **Do not sweep a helix yourself.** Give `helical_body` the section.
 

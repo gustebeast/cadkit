@@ -265,10 +265,15 @@ def helical_body(section, lead, za, zb, z0=0.0, lefthand=False, core=None, tol=5
 def no_clean():
     """Inside this block CadQuery's booleans do not unify faces afterwards (as if every
     union / cut / intersect were given clean=False). USE IT ROUND EVERYTHING DONE TO A PART
-    ONCE A THREAD IS IN IT -- or decorate the function that builds the part with it:
+    ONCE A THREAD IS IN IT:
 
-        @no_clean()
-        def collar(): ...
+        def collar():
+            with no_clean():
+                return _collar_body()
+
+    NOT as a decorator on a builder that goes through cadkit.kept: behind `@no_clean()`
+    kept no longer sees what the builder calls, and can hand back a stale shape kept under
+    the same name (public-steel-guitar's overlap gate caught exactly that, 2026-12-03).
 
     The unify step (ShapeUpgrade_UnifySameDomain) HANGS on a body holding helical faces:
     public-steel-guitar's plug sat for minutes in the first union after its threaded post
