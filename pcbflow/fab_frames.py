@@ -32,12 +32,14 @@ WHAT A PAD FIT CANNOT SEE, and what is done about it:
   * A part the fab's library numbers differently from ours (the fit's residual is large).
     It is left as KiCad wrote it and LISTED, so a person looks at exactly those.
   * Parts on the BACK of the board are measured in the part's own frame (KiCad flips a
-    footprint top to bottom, so its y is negated before the fit); the angle correction
-    is subtracted rather than added, and the result is turned half round, because the
-    fab turns a part over left to right where KiCad turns it top to bottom. Seen in the
-    fab's previewer for parts whose KiCad angle and frame rotation are 0 or 180 apart;
-    a back-side part where they are 90 apart has not been on an order page yet, and the
-    report says "back side" beside every such part so it is looked at.
+    footprint top to bottom, so its y is negated before the fit). THE FAB COUNTS A BACK-SIDE
+    ANGLE THE OTHER WAY ROUND (it looks at the part from the back), and turns the part over
+    left to right where KiCad turns it top to bottom: the angle sent is
+    (frame rotation - KiCad angle + 180), see placed_angle(). Until 2026-12-03 this module
+    sent (KiCad angle - frame rotation + 180), which is the same angle when the two are 0 or
+    180 apart -- all an order page had shown -- and a HALF TURN WRONG when they are 90 apart:
+    on an eight-layer sensor board ten emitters previewed with the fab's "+" on the cathode
+    land and a QFN with its dot across from pad 1, while the QFNs at 180 beside them were right.
 """
 from __future__ import annotations
 
@@ -292,6 +294,17 @@ def derive(pcb, code_of, table, refresh=False, log=print, pads_from=fetch_pads):
     return n
 
 
+def placed_angle(old, rot, back, extra=0.0):
+    """The angle to send the fab for a part KiCad's position file gives `old` degrees, whose
+    footprint the fab's library draws `rot` degrees round from ours (fit()), plus a hand turn.
+
+    Front: old + rot. Back: rot - old + 180 -- the fab counts a back-side angle clockwise as the
+    board is seen from the front. test_fab_back_angle.py holds the four angles read on the fab's
+    order page 2026-12-03."""
+    r = rot + extra
+    return ((r - old + 180.0) if back else (old + r)) % 360.0
+
+
 def apply(pcb, rows, code_of, table, turn=None):
     """Correct placement rows [[ref, x, y, layer, rot], ...] in place.
 
@@ -328,13 +341,7 @@ def apply(pcb, rows, code_of, table, turn=None):
         sy = dx * math.sin(k) + dy * math.cos(k)
         old = float(row[4])
         extra, why = turn.get(code, (0, ""))
-        # BACK SIDE: the frame rotation is subtracted (the part is seen from behind) AND the
-        # whole angle is turned half round. KiCad turns a footprint over top to bottom and
-        # the fab's placement turns it over left to right; the two differ by a half turn.
-        # Seen on a real order page 2026-10-06: without the half turn every connector on
-        # an all-back-side board previewed with its body where its mouth should be.
-        new = ((old - (e["rot"] + extra) + 180.0) if back
-               else (old + e["rot"] + extra)) % 360.0
+        new = placed_angle(old, e["rot"], back, extra)      # the back-side rule is there
         row[1], row[2] = "%.6f" % (float(row[1]) + sx), "%.6f" % (float(row[2]) + sy)
         row[4] = "%.6f" % new
         if e["rot"] or extra or math.hypot(sx, sy) > 0.05:
