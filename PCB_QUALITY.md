@@ -1069,6 +1069,46 @@ the recommendation: waive the pair (`waive["A34:C230/U205"]`) citing the IC's la
 JLC's DFM review is the check -- a part it flags moves (lead 2026-11-25, brain_board: 14 decaps /
 FETs in their datasheet places at 0.56-0.84 from a QFN). The floor is never waived.
 
+### A35 — The board is held solidly in its intended place
+
+**Rule.** `notes["mounting"]` says how the board is held, and the least hardware does it:
+
+    "mounting": {
+        "into": "the comb seat on the pickup plinth",
+        "locate": {"x": {"by": "the seat's end walls", "play": 0.10},
+                   "y": {"by": "the seat's side walls", "play": 0.10},
+                   "z": {"by": "four seat pads under the board, the lid over it"}},
+        "retain": [{"by": "part", "what": "the comb lid, held by its own two screws"}],
+        "critical_mm": 0.15,
+    }
+
+- **`locate`**: for each of x, y and z, the feature that stops the board both ways along that
+  axis, and its `play` where the fit is a clearance.
+- **`retain`**: what stops the board leaving the way it went in. In order of preference:
+  1. `plastic` -- printed features alone (a slide-in cradle, lips, a snap, a trapped pocket);
+  2. `part` -- a neighbouring part that is held by its own screws and traps the board once the
+     assembly is closed (an endplate, a lid, a panel);
+  3. `screw` -- one screw through the board (`xy` on a declared `cutouts` / `mounting_holes`
+     entry, or the `ref` of the footprint it passes through), with `why` plastic or a
+     neighbouring part cannot do the job here.
+- **More than one screw** needs `screws_why`.
+- **`critical_mm`**: where the board's position is itself a function (an optical or magnetic
+  sensor, a connector that must meet a panel opening), the tolerance it has to hold in x and y.
+  Each axis is then held to it by the plastic's declared `play`, or by two screws.
+
+HARD: no declaration; an axis with no locator; nothing retaining it; a retainer that is not one
+of the three kinds or does not say what it is; a screw with no hole. SOFT: a screw with no
+`why`; a second screw with no `screws_why`; a critical position the declared play does not hold.
+
+**Why.** (owner's rule, 2026-12-03.) A board that is free to move works its connectors and its
+solder joints, and a sensor board that moves has moved the measurement. Plastic is preferred
+because it adds no parts and no assembly step; a neighbouring part's own screws are next because
+they are already there; a screw of the board's own is the last resort and one is the aim. Where
+well-defined plastic retention cannot hold a critical position, two screws are the honest answer
+(the optical pickup board, whose photodiodes must stay under their strings). The rule checks the
+DECLARATION against the board; that the plastic features exist and the board goes in is M11's
+fit check, in the CAD.
+
 ## Manual checks
 
 Sign each in `quality["manual"]` with what you checked against. If a rule does not apply
@@ -1476,3 +1516,4 @@ Never renumber a rule: boards sign and waive by id.
 | 2026-10-12 | four boards of one instrument with a microcontroller each, at first order | none could take its first firmware from a computer and a cable: eleven sensor boards had no USB at all and needed a printed pogo jig and a probe, two needed a probe or a strap bridged by hand to reach the ROM loader, and one wired only the high-speed port its ROM loader does not serve. Two probes, seventeen soldered tails and a jig were bought to install firmware once | M43 |
 | 2026-11-17 | a merged board: a compute module meant to load the board's microcontroller over UART, with BOOT0 and reset driven | the compute module's 5 V was switched on by that microcontroller's firmware, so a factory-blank board had no path in except the SWD pads -- found at review, before order | M43 (power and enables are part of the path; no firmware on any part, the compute module's included, may close the path -- the same board's data mux select and power enable were firmware-driven) |
 | 2026-12-03 | an eight-layer sensor board with parts on both faces, in the fab's placement preview | back-side parts sent at 90 or 270 previewed a half turn out (ten LEDs with the fab's "+" on the cathode land, a QFN with its dot across from pad 1) while back-side parts at 180 were right: the fab counts a back-side angle the other way round, and the rule in use had only ever been seen where the two agree | `fab_frames.placed_angle` (frame - KiCad + 180 on the back) and `pcbflow/test_fab_back_angle.py`; M30: on a board with back-side parts read one at 90 / 270 AND one at 0 / 180 in the preview |
+| 2026-12-03 | the owner, reviewing how each board of an instrument is held | boards had grown screws, ears and spring contacts one at a time, and nothing asked whether a board was held at all or by the least hardware | A35 (new): the board declares its locators in x, y and z and what retains it -- plastic, then a neighbouring part with its own screws, then one screw; a second only with a reason, or where a critical position needs it |
