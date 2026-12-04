@@ -3519,6 +3519,13 @@ def mounting_declared(ctx):
     if not isinstance(m, dict) or not m:
         return [("mounting", False, "the board declares no mounting: nothing says what holds it "
                                     "in its place, or that anything does")]
+    if "retired" in m:
+        # a board no current assembly carries: it says so, with the reason, instead of a mount
+        why = str(m.get("retired") or "").strip()
+        if why:
+            return [("mounting", True, "retired -- %s" % why)]
+        return [("mounting", False, "the board declares no mounting: `retired` is empty -- say "
+                                    "what replaced the board or why nothing carries it")]
     out = []
     loc = m.get("locate") or {}
     play = {}

@@ -1096,6 +1096,9 @@ FETs in their datasheet places at 0.56-0.84 from a QFN). The floor is never waiv
   sensor, a connector that must meet a panel opening), the tolerance it has to hold in x and y.
   Each axis is then held to it by the plastic's declared `play`, or by two screws.
 
+- **A board no current assembly carries** declares `"mounting": {"retired": "<what replaced it,
+  or why nothing carries it>"}` and nothing else: a mount is not invented for it.
+
 HARD: no declaration; an axis with no locator; nothing retaining it; a retainer that is not one
 of the three kinds or does not say what it is; a screw with no hole. SOFT: a screw with no
 `why`; a second screw with no `screws_why`; a critical position the declared play does not hold.
