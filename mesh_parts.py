@@ -673,13 +673,20 @@ def _frame(origin, zdir):
     return m
 
 
-def coil_mesh(pieces, coil_r: float, wire_d: float, seg: int = 24, ring: int = 8,
-              hand: str = "RH") -> dict:
+def coil_mesh(pieces, coil_r: float, wire_d: float = None, seg: int = 24, ring: int = 8,
+              hand: str = "RH", section=None, clip=None) -> dict:
     """A wire of Ø`wire_d` wound on a helix of radius `coil_r` about +Z, in PIECES of
     (z0, pitch, height), each starting at angle 0 (local +X), as the steel guitar's springs
     are drawn: close-wound grip coils, the stretched working coils, grip coils. The tube's
     ring is kept square to the helix (its own lead), its ends left open (a wire's end face
-    is under 0.1 mm^2 and nobody looks)."""
+    is under 0.1 mm^2 and nobody looks).
+
+    FLAT WIRE (a die spring): section=(across, thick) instead of wire_d -- a rectangle `across`
+    along the radius and `thick` along the axis, upright (not tipped with the lead, as the wire
+    is wound), its edges creased and each piece's two ends closed. clip=(z0, z1) then holds
+    every point between those planes: a closed end coil GROUND FLAT, as die springs are."""
+    if section is not None:
+        return _flat_coil_mesh(pieces, coil_r, section, seg, hand, clip)
     out = []
     sgn = 1.0 if hand == "RH" else -1.0
     a = np.linspace(0, 2 * math.pi, ring, endpoint=False)
@@ -714,6 +721,42 @@ def coil_mesh(pieces, coil_r: float, wire_d: float, seg: int = 24, ring: int = 8
         # the measure tool's view of it: the cylinder on the spring's OD, over the piece
         out.append(_face(m, _cyl((0, 0, z0 - R), (0, 0, 1), coil_r + R, 0.0, height + 2 * R,
                                  _coil_info(coil_r, R, pitch, height, sgn))))
+    return _merge(out)
+
+
+def _flat_coil_mesh(pieces, coil_r, section, seg, hand, clip) -> dict:
+    """coil_mesh's flat wire (see there)."""
+    wr, wt = float(section[0]), float(section[1])
+    sgn = 1.0 if hand == "RH" else -1.0
+    # the rectangle's corners in (radial, axial), in the round ring's own sense: out, then against
+    # the helix's climb (tangent x radial points down for a right-hand coil)
+    cor = [(wr / 2, -sgn * wt / 2), (-wr / 2, -sgn * wt / 2), (-wr / 2, sgn * wt / 2), (wr / 2, sgn * wt / 2)]
+    out = []
+    for z0, pitch, height in pieces:
+        n = max(2, int(math.ceil(height / pitch * seg)) + 1)
+        th = np.linspace(0.0, 2 * math.pi * height / pitch, n)
+        er = np.c_[np.cos(sgn * th), np.sin(sgn * th), np.zeros(n)]
+        zc = z0 + pitch * th / (2 * math.pi)
+        pos = np.empty((n, 4, 3))
+        for k, (u, v) in enumerate(cor):
+            pos[:, k, :] = (coil_r + u) * er
+            pos[:, k, 2] = zc + v
+        if clip is not None:
+            pos[:, :, 2] = np.clip(pos[:, :, 2], float(clip[0]), float(clip[1]))
+        pos = pos.reshape(-1, 3)
+        i = np.arange(n - 1)[:, None] * 4
+        k = np.arange(4)[None, :]
+        p00 = i + k
+        p01 = i + (k + 1) % 4
+        p10 = p00 + 4
+        p11 = p01 + 4
+        e = (n - 1) * 4
+        tri = np.concatenate([np.stack([p00, p11, p10], -1).reshape(-1, 3),
+                              np.stack([p00, p01, p11], -1).reshape(-1, 3),
+                              np.array([[0, 2, 1], [0, 3, 2], [e, e + 1, e + 2], [e, e + 2, e + 3]])])   # the two ends
+        m = _creased(_pack(pos, tri))
+        out.append(_face(m, _cyl((0, 0, z0 - wt / 2), (0, 0, 1), coil_r + wr / 2, 0.0, height + wt,
+                                 _coil_info(coil_r, wr / 2, pitch, height, sgn))))
     return _merge(out)
 
 
