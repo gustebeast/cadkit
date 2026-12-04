@@ -6,6 +6,10 @@ half-filled rod, zero solids, or hanging for minutes, all with *no error*. This
 module encodes every workaround we had to find. Import it and move on with your
 life; read this if you need to change it.
 
+**Since 2026-12-03 every helix in this module is made by one helper,
+`helical_body`, and nothing helical is ever cut from, or fused to, a cylinder.**
+See "How it is built" below. The function signatures did not change.
+
 ```python
 from cadkit.threads import threaded_rod, cut_thread
 
@@ -29,9 +33,54 @@ flats at the crest and root:
   side-prints cleanly too. This is the standard FDM "self-supporting thread".
 - **Depth ≤ pitch/2.** 45° flanks need `(major-minor)/2 ≤ pitch/2`. E.g. pitch 4 →
   depth ≤ 2; we run Ø13/Ø11 = depth 1.0 with 1.0 mm flats for margin.
-- **Cut, never grown.** The thread is helical **valleys cut out of a solid
-  crest-diameter blank**. Do *not* build a thread ridge and union it onto a core —
-  OCCT drops the core and you get a hollow spring that still reports `solids == 1`.
+- **Built whole, not cut and not grown.** A threaded body is made directly from
+  its own cross-section (next section). Do *not* sweep a ridge and union it onto
+  a core, or sweep a valley and cut it from a rod, by hand: both are the boolean
+  OCCT gets silently wrong.
+
+## How it is built — `helical_body`
+
+```python
+from cadkit.threads import helical_body
+
+# one LEAD of the body's meridian section, (r, dz), dz from -lead/2 to +lead/2:
+# plain wall and thread form together. Here a sleeve r 5..8 with a round groove.
+section = [(8.0, -1.5), (5.0, -1.5), (5.0, -0.8), ("arc", (5.8, 0.0), (5.0, 0.8)),
+           (5.0, 1.5), (8.0, 1.5)]
+sleeve = helical_body(section, lead=3.0, za=0.0, zb=40.0)
+```
+
+1. The section is swept **half a turn** along a helix. (A full turn or more
+   touches itself where one turn meets the next and is invalid.)
+2. That piece is copied, each copy turned 180° and raised half a lead.
+3. The copies are **glued** (`BOPAlgo_GlueFull`). They meet face to face, exactly,
+   so no surface is intersected with any other; it takes a fraction of a second.
+4. Two planes trim the ends, at a start angle chosen so neither lies on a seam.
+5. The result is **checked against its own arithmetic**: a screw-swept section
+   holds `2π·r̄·A` per lead (Pappus). A solid that is not that raises.
+
+`threaded_rod`, `cut_thread`, `teardrop_thread_cutter`, `multistart_rod` and
+`cut_multistart_thread` all build their thread this way. A project's own helix
+(a spring seat, a round groove, a custom profile) calls `helical_body` with its
+section. Things to know:
+
+- **The section must span one lead** with matching edges at `dz = ±lead/2`, and
+  stay off the axis. For a solid rod pass `core=` (a plain cylinder fused down
+  the middle, inside the section's plain wall).
+- **The sweep's spine must lie well outside the section** (a whole lead past its
+  largest radius; `helical_body` puts it there). With the helix through the
+  section, or only just outside it on a steep multi-start lead, the half-turns'
+  end faces are not exact copies and the glue joins nothing.
+- **`cut_thread` / `cut_multistart_thread` replace the blank's skin.** Over the
+  span, everything from 0.05 under the root outward is removed as a plain ring
+  and a threaded sleeve is fused in. The span therefore comes out at exactly
+  `major_d`, and a head or flange directly above it is harmless. A core or bore
+  inside the root is untouched.
+- **`thread_segments` and `multistart_valleys` are legacy.** They still return
+  valley cutters (made by the same glued half-turns, so the cutter is sound),
+  but cutting one from a blank is the old boolean. Prefer the rods.
+- **Comparing two threaded solids: sample points**, do not boolean them. A
+  symmetric difference of two near-identical threads is unreliable.
 
 ## Sideways (horizontal-axis) female threads — `teardrop_thread_cutter`
 
@@ -92,19 +141,11 @@ cap = cap_body.cut(multistart_rod(11, 13, spacing=4, starts=4,
 
 Multi-start-specific rules (each verified by crest probes in `superglue-cap`):
 
-- **Never reuse `thread_segments` for multi-start** — its flats derive from the
-  full per-helix pitch; at lead 16 the valleys come out 7 mm wide and the starts
-  erase each other. `_valley_profile(minor, major, spacing)` is the shared quad.
-- **Different starts must not overlap**: valley width at the overshoot < spacing
-  (checked, raises). Same 3.6-vs-4.0 margin as the proven pitch-4 profile.
-- **Sweeps are still whole turns — of the LEAD.** A short band (a 6 mm collar on
-  a 16 mm lead) is covered by ONE full-turn sweep based at the band and RUNNING
-  OUT past it: upward it must exit into air or a sub-minor-Ø section; downward it
-  leaves a shallow helical notch (~a groove half-width) in whatever shoulder is
-  there — keep that notch inside the mating rim's clearance Ø.
-- **Sweeps may pass THROUGH blank faces** (the nut cutter's rod is shorter than
-  one lead; the sweeps enter below and exit above it, ending in air). Rule 5's
-  killer is a sweep **ending at** a blank face, not passing through one.
+- **One lead of section holds all the starts**, so the starts cannot erase each
+  other and a short band (a 6 mm collar on a 16 mm lead) is built at exactly its
+  own length. Nothing runs out above the band or notches the shoulder below it.
+- **Phase is absolute**: a valley's centre sits in the XZ plane at every whole
+  multiple of `spacing` in z, so a male and a female placed anywhere mesh.
 - **A healthy N-start thread probes IDENTICALLY at θ and θ+360°/N** (and for even
   N, at θ+180°) — that symmetry is a quick sanity signature, not a bug.
 - Self-locking is weak at steep leads (24° > friction angle): a quarter-turn cap
@@ -128,47 +169,29 @@ Tested combinations (append as you find them):
 | Ø13/Ø11, pitch 4, 45°, depth 1.0 | **0.8 mm** (0.4/side) | axis vertical (self-supporting bore) | on its side, on the flat | 0.8 mm | 0.24 mm | threads fast & easy, a bit loose — fine when the nut is well supported in X/Y |
 | Ø6/Ø4.4, pitch 3.5, 45°, **teardrop socket** | **0.4 mm** (0.2/side) | **horizontal axis, hexagon peak up** | on its side, on the flat | 0.8 mm | — | **PETG**: turns in/out easily, on the **loose** side — a good friction hold for a cap here; go **0.2–0.3** for a snugger fit on other projects |
 
-## The rules (each one cost a build)
+## The rules
 
-Every violation below is a **silent** failure. The only reliable detector is a
-**crest solid/void probe**: march up Z at `r = major/2 - 0.15` and classify
-point-in-solid; a real thread alternates `#....#....#`, a broken one is all `#`
-(smooth/filled) or throws (0 solids). Never trust the eye or `solids == 1`.
+The old method (helical valleys cut from a crest-diameter blank) needed seven
+rules, each of which cost a build: 4-point profiles only, sweeps under ~100 mm,
+abutting phase-aligned segments, whole-turn heights, nothing wider above the
+span. `helical_body` removes the cause of all of those. What is left:
 
-1. **Groove profile must be a 4-point quad.** A 6-point profile (e.g. a "capped"
-   valley) makes the swept cutter's `.cut()` wipe the whole part to 0 solids.
+1. **Depth ≤ pitch/2** for the 45° trapezoid (checked, raises).
 
-2. **Depth ≤ pitch/2**, and keep margin — a valley near `pitch/2` wide, tilted by
-   the helix lead angle (isFrenet), self-overlaps turn-to-turn into an invalid
-   cutter that no-ops.
+2. **Thread LAST.** Booleans on a finished, many-face thread are slow. Build the
+   smooth blank (crest rod + shaft + head) first, thread it, and mill any flat
+   after the thread.
 
-3. **A single sweep is clean only to ~100 mm.** Longer, and the sweep+cut wipes the
-   part (0 solids). So **tile** the length in short **segments** (`_SEG_LEN = 72`).
+3. **`clean=False` on every boolean that touches a thread, and never
+   `heal()`/ShapeFix a threaded part.** CadQuery's default post-boolean unify
+   (`ShapeUpgrade_UnifySameDomain`) and OCCT's `ShapeFix` both crash or hang on
+   the many-face helix. The un-unified solid exports to STEP and slices fine.
 
-4. **Segments must ABUT, never overlap.** Cutting a helix cutter that overlaps an
-   already-cut region **silently no-ops** — so every segment after the first leaves
-   its span *filled*. (Unioning the overlapping segments into one cutter first fills
-   too.) Abut them and **phase-align** each (`rotate 360°·z0/pitch`) so the valleys
-   line up into one continuous single-start thread across the seams. Pick a segment
-   length that's a multiple of the pitch so the joins land on a tooth edge (phase 0).
+4. **Do not sweep a helix yourself.** Give `helical_body` the section.
 
-5. **Sweep height AND blank height must be whole turns** (multiples of pitch). A
-   *partial* final turn wipes the part; so does a sweep that reaches the top of a
-   non-whole-turn cylinder. `threaded_rod` rounds its rod **up** to a whole turn;
-   `cut_thread` rounds the span **down** so the thread ends *inside* the blank —
-   overshooting up into a smaller-Ø shaft grazes it and leaves a thin degenerate
-   face at the thread top (a visible "rectangle" artifact).
-
-6. **Cut the thread LAST and ALONE.** Every boolean on the finished (many-face)
-   thread is slow — unions/cuts that took ~6 s on a smooth blank *hung for minutes*
-   on the thread. So build the whole smooth blank (crest rod + shaft + head) first,
-   subtract the thread, and mill the **flat after** the thread (flat-before-thread
-   makes the full-helix cutter overlap the flat's void → no-op → filled thread).
-
-7. **`clean=False` on every thread boolean, and never `heal()`/ShapeFix a threaded
-   part.** CadQuery's default post-boolean unify (`ShapeUpgrade_UnifySameDomain`)
-   and OCCT's `ShapeFix` both crash or hang on the many-face helix. The un-unified
-   solid exports to STEP and slices fine.
+Still worth a **crest probe** after any change: march up Z at
+`r = major/2 - 0.15` and classify point-in-solid; a real thread alternates
+`#....#....#`.
 
 ## Debugging approach (reuse these)
 
