@@ -1320,6 +1320,10 @@ def _hook_mortise(width, length, nozzle=0.8, clearance=0.1, drop=2.0):
 #     • tenon 'axial', mortise 'down' → mushroom  ) along the install axis, which
 #                                      asks nothing of the profile, so the mortise's
 #                                      own facing picks the family on its own
+#     • tenon 'side', mortise 'axial' → ramp+hook, the same way round: the MORTISE
+#                                      host builds along the install axis (a slot
+#                                      run along its own build), so the sideways
+#                                      tenon alone picks the family
 #   install='z' (slide ∥ print-Z — profile prints as vertical walls):
 #     • tenon 'up',   mortise 'up'   → the square-shouldered tee
 # Other combinations aren't modelled yet and raise.
@@ -1583,7 +1587,12 @@ class Joint:
             # mushroom section note); `depth` = how far the cavity must run
             # past the mating plane to exit the host's far face
             self.family = "mushroom" if through else "octagon"
-        elif kind == ("side", "up"):
+        elif kind in (("side", "up"), ("side", "axial")):
+            # side + axial: the MORTISE host builds along the install axis, so
+            # its slot is the same section in every layer and asks nothing of
+            # the profile; the tenon still builds across the joint and still
+            # needs its ramp on the side printed first. Same solids as side+up
+            # -- the pairing exists so that host need not be declared 'up'.
             self.family = "arrow"
         elif kind == ("up", "down"):
             self.family = "mushroom"
@@ -1604,7 +1613,7 @@ class Joint:
         else:
             raise NotImplementedError(
                 "no joint for tenon '%s' + mortise '%s' yet (have up+up, "
-                "side+up, up+down, axial+up, axial+down) — add the variant "
+                "side+up, side+axial, up+down, axial+up, axial+down) — add the variant "
                 "the way threads.py grew" % kind)
         if depth is not None and self.family not in ("octagon", "mushroom"):
             raise ValueError("depth on install='x' applies to the octagon and "
@@ -1938,7 +1947,7 @@ def joint_box_min(tenon, mortise, install="+x", bounded=False, quality=False,
         if through:
             return _mushroom_width_min(nz, c), None
         return _octagon_width_min(nz, c), None
-    if kind == ("side", "up"):
+    if kind in (("side", "up"), ("side", "axial")):
         return _arrow_width_min(nz), None
     if kind in (("up", "down"), ("axial", "down")):
         return _mushroom_width_min(nz, c), None
@@ -1946,7 +1955,7 @@ def joint_box_min(tenon, mortise, install="+x", bounded=False, quality=False,
         return _octagon_width_min(nz, c), None
     raise NotImplementedError(
         "no joint for tenon '%s' + mortise '%s' yet (have up+up, side+up, "
-        "up+down, axial+up, axial+down)" % kind)
+        "side+axial, up+down, axial+up, axial+down)" % kind)
 
 
 # ── Self-test: geometry gates (run `py -3.12 joinery.py`) ────────────────────
@@ -2812,6 +2821,23 @@ if __name__ == "__main__":
     print(f"  up+down -> mushroom   clr={jm.clearance} {'ok' if ok else 'FAIL'}")
     if not ok:
         fails.append("joint: up+down mushroom")
+    # side + axial: a slot run along its host's own build takes the sideways
+    # tenon's ramp+hook, the very solids side+up gives
+    ax = PrintSpec(nozzle=0.8, material="PETG-GF", facing="axial")
+    ja, ju = joint(5.6, 12, tenon=side, mortise=ax), joint(5.6, 12, tenon=side, mortise=up)
+    ok = (ja.family == "arrow" and ja.clearance == ju.clearance
+          and abs(ja.tenon().val().Volume() - ju.tenon().val().Volume()) < 1e-6
+          and abs(ja.mortise().val().Volume() - ju.mortise().val().Volume()) < 1e-6
+          and joint_box_min(side, ax) == joint_box_min(side, up))
+    print(f"  side+axial -> arrow   clr={ja.clearance} {'ok' if ok else 'FAIL'}")
+    if not ok:
+        fails.append("joint: side+axial arrow")
+    try:
+        joint(5.6, 12, tenon=up, mortise=ax)
+        fails.append("joint: up+axial did not raise")
+        print("  up + axial            did NOT raise  <-- FAIL")
+    except NotImplementedError:
+        print("  up + axial            raises (ok)")
     ok = joint_box_min(up, dn)[0] == _mushroom_width_min(0.8, CGF)
     print(f"  box_min up+down       {'ok' if ok else 'FAIL'}")
     if not ok:
