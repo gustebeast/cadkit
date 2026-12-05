@@ -22,6 +22,16 @@ hold, and every one that cannot is REPORTED (never a silent shortfall):
 Pours of other nets are refilled round the new vias. finish.py re-runs the DRC and puts the
 board back if unconnected items or violations go up.
 
+⚠ A VIA WHOSE CENTRE IS ONLY JUST INSIDE THE TRACK IS NOT A SECOND BARREL TO THE GATE
+(connector_board cb21, 2026-12-04). The power gate reads a via only where the copper round its
+centre is as wide as the path needs, on both layers; a second via laid beside the first with
+its centre a few hundredths inside a 0.5 mm track's edge added a barrel the gate did not count,
+and three +24V paths at the bulk capacitors failed until 1.5 mm patches were drawn over the
+pairs by hand. So each via laid here is JOINED to the first by a short track of the path's
+width (the narrower side's, less where another net is in the way, never under the via's own
+ring) on every track layer where the copper under the pair is narrower than that. A join that
+has no clear width at all is reported with its via.
+
 quality A1 sums vias that share track copper on both layers (_Net, PARALLEL VIAS), so a
 transition laid here grades at its summed barrels.
 """
@@ -89,7 +99,9 @@ def wide_nets(stem, board):
 
 
 def plan(stem, board):
-    """[(via, [new centres (x, y) mm], wanted extra, why-short)] for every wide-net via."""
+    """One row for every wide-net via short of barrels: (via, net, (x, y), width needed, one
+    barrel, barrels wanted, barrels there, [new centres (x, y) mm], why short, [joins]) -- a join
+    is (layer, ax, ay, bx, by, width mm, new centre), a track from the via to a new one."""
     R = _rules(stem)
     nets = wide_nets(stem, board)
     cu = list(board.GetEnabledLayers().CuStack())
@@ -130,6 +142,7 @@ def plan(stem, board):
         bb = p.GetBoundingBox()
         pbox.append((p, MM(bb.GetLeft()), MM(bb.GetRight()), MM(bb.GetTop()), MM(bb.GetBottom())))
     placed = []                 # (x, y, r, drill, netcode) laid this run
+    done = set()                # (layer, {via centre, via centre}) joined or found joined this run
     out = []
     for v in vias:
         net = v.GetNetname()
@@ -177,7 +190,10 @@ def plan(stem, board):
                        and all(inside(ox, oy, L) for L in layers_))
         have += sum(1 for (x, y, r, d, n_) in placed if n_ == nc and all(inside(x, y, L) for L in layers_))
         extra = want - have
-        if extra <= 0:
+        sibs = [(ox, oy) for (o, ox, oy, _od, _or, on) in vt if o is not v and on == nc
+                and all(inside(ox, oy, L) for L in layers_)]
+        sibs += [(x, y) for (x, y, r, d, n_) in placed if n_ == nc and all(inside(x, y, L) for L in layers_)]
+        if extra <= 0 and not sibs:
             continue
         reach = max(w_need, 2.0 * vr + R["hole_hole"] + drill) * 2.0
         lo_x, hi_x, lo_y, hi_y = vx - reach - NEAR_MM, vx + reach + NEAR_MM, vy - reach - NEAR_MM, vy + reach + NEAR_MM
@@ -246,9 +262,83 @@ def plan(stem, board):
                 got.append((x, y))
         for gx, gy in got:
             placed.append((gx, gy, vr, drill, nc))
+
+        # the join: copper as wide as the path under the whole pair (see the docstring)
+        def depth(x, y, L):
+            """How far (x, y) is inside the net's own track copper on L (mm, <0 = outside)."""
+            return max(w / 2.0 - _d_seg(x, y, ax, ay, bx, by) for (ax, ay, bx, by, w) in mine[L])
+
+        def join_ok(gx, gy, w, L):
+            half = w / 2.0
+            k = max(1, int(math.ceil(math.hypot(gx - vx, gy - vy) / STEP)))
+            for i in range(k + 1):
+                x, y = vx + (gx - vx) * i / k, vy + (gy - vy) * i / k
+                for (t, L2, n_, ax, ay, bx, by, w2) in seg_n:
+                    if L2 == L and n_ != nc and _d_seg(x, y, ax, ay, bx, by) < half + w2 / 2.0 + clear_of(nc, n_):
+                        return False
+                for (o, ox, oy, od, orr, on) in vt_n:
+                    if on != nc and math.hypot(x - ox, y - oy) < half + orr + clear_of(nc, on):
+                        return False
+                circ = pcbnew.SHAPE_CIRCLE(pcbnew.VECTOR2I(IU(x), IU(y)), IU(half))
+                for p in pads_n:
+                    if p.GetNetCode() != nc and p.IsOnLayer(L) and p.GetEffectiveShape(L).Collide(
+                            circ, IU(clear_of(nc, p.GetNetCode()))):
+                        return False
+                    if p.GetNetCode() != nc and p.HasHole() and math.hypot(
+                            x - MM(p.GetPosition().x), y - MM(p.GetPosition().y)) < (
+                            half + max(MM(p.GetDrillSize().x), MM(p.GetDrillSize().y)) / 2.0 + R["hole_clear"]):
+                        return False
+                for a in range(16):
+                    q = pcbnew.VECTOR2I(IU(x + (half + R["edge"]) * math.cos(a * math.pi / 8)),
+                                        IU(y + (half + R["edge"]) * math.sin(a * math.pi / 8)))
+                    if not outline.Contains(q):
+                        return False
+                for poly, layers in keep:
+                    if L in layers and poly.Collide(circ, 0):
+                        return False
+            if wall and not wall.seg_ok((IU(vx), IU(vy)), (IU(gx), IU(gy)), nc, IU(half), L):
+                return False
+            return True
+
+        def joined(gx, gy, L):
+            """A track of this net already runs via to via on L (an earlier run's join)."""
+            key = (L, frozenset(((round(vx, 2), round(vy, 2)), (round(gx, 2), round(gy, 2)))))
+            if key in done:
+                return True
+            for (ax, ay, bx, by, w) in mine[L]:
+                ends = {(round(ax, 2), round(ay, 2)), (round(bx, 2), round(by, 2))}
+                if ends == set(key[1]) and w >= 2.0 * vr - 1e-6:
+                    return True
+            done.add(key)
+            return False
+
+        # ...and the vias already beside this one (an earlier run's, or the router's own) are
+        # joined the same way: a kept route is not re-laid, and its pairs need the copper too
+        joins, unjoined = [], 0
+        for gx, gy in got + sibs:
+            if math.hypot(gx - vx, gy - vy) > reach:
+                continue                        # a far via on the same long track is not a pair
+            for L in mine:
+                if min(depth(vx, vy, L), depth(gx, gy, L)) >= w_need / 2.0 - 1e-6:
+                    continue                    # the track already holds both, full width
+                if joined(gx, gy, L):
+                    continue
+                w = w_need
+                while w >= 2.0 * vr - 1e-9 and not join_ok(gx, gy, w, L):
+                    w = round(w - STEP, 4)
+                if w >= 2.0 * vr - 1e-9:
+                    joins.append((L, vx, vy, gx, gy, max(w, 2.0 * vr), (gx, gy)))
+                else:
+                    unjoined += 1
+        if extra <= 0 and not joins and not unjoined:
+            continue
+        if unjoined:
+            why["a join to the first via with no clear width"] = unjoined
         short = "" if len(got) >= extra else ", ".join("%s x%d" % kv for kv in
                                                        sorted(why.items(), key=lambda kv: -kv[1])[:3])
-        out.append((v, net, (vx, vy), w_need, b, want, have, got, short))
+        if unjoined and not short:
+            short = "%d join(s) to the first via with no clear width" % unjoined
+        out.append((v, net, (vx, vy), w_need, b, want, have, got, short, joins))
     return out
 
 
@@ -316,23 +406,50 @@ def main(stem):
     # rose are the vias split in halves to find the ones that opened it -- one count when none
     # does, a couple of dozen when one does -- and those are lifted and reported.
     added = []                              # (uuid, row index, x, y)
+    with_via = {}                           # a via's uuid -> its joins' uuids: they go where it goes
+    n_old = 0                               # joins laid between vias that were already there
+
+    def _lay(v, j):
+        (L, ax, ay, bx, by, w, _g) = j
+        t = pcbnew.PCB_TRACK(board)
+        t.SetStart(pcbnew.VECTOR2I(IU(ax), IU(ay)))
+        t.SetEnd(pcbnew.VECTOR2I(IU(bx), IU(by)))
+        t.SetWidth(IU(w))
+        t.SetLayer(L)
+        t.SetNetCode(v.GetNetCode())
+        board.Add(t)
+        return t.m_Uuid.AsString()
     for i, r in enumerate(rows):
         v = r[0]
         for gx, gy in r[7]:
             nv = v.Duplicate()
             nv.SetPosition(pcbnew.VECTOR2I(IU(gx), IU(gy)))
             board.Add(nv)
-            added.append((nv.m_Uuid.AsString(), i, gx, gy))
+            vid = nv.m_Uuid.AsString()
+            added.append((vid, i, gx, gy))
+            for j in r[9]:
+                if j[6] == (gx, gy):
+                    with_via.setdefault(vid, []).append(_lay(v, j))
+        for j in r[9]:
+            if j[6] not in r[7]:                # to a via that was already there: stays whatever is lifted
+                _lay(v, j)
+                n_old += 1
+
+    def _with_joins(vids):
+        return list(vids) + [j for u in vids for j in with_via.get(u, ())]
     lifted = set()
+    if n_old and not added:
+        board.Save(pcb)
+        _fresh(pcb, "apply", [])            # the pours refilled round the new copper
     if added:
         board.Save(pcb)
         ids = [a[0] for a in added]
-        base = _fresh(pcb, "count", ids)     # the board as it was
+        base = _fresh(pcb, "count", _with_joins(ids))     # the board as it was
         n_counts = [1]
 
         def ok(laid):
             n_counts[0] += 1
-            return _fresh(pcb, "count", [u for u in ids if u not in laid]) <= base
+            return _fresh(pcb, "count", _with_joins([u for u in ids if u not in laid])) <= base
 
         def search(group, laid):
             """The members of `group` that may be laid beside `laid` without opening anything."""
@@ -345,7 +462,7 @@ def main(stem):
             return good | search(group[h:], laid | good)
         kept_ids = search(ids, set())
         lifted = set(ids) - kept_ids
-        _fresh(pcb, "apply", lifted)        # the board with the kept vias, its pours refilled
+        _fresh(pcb, "apply", _with_joins(lifted))        # the board with the kept vias, its pours refilled
         try:
             import layout
             layout._canonical_uuids(pcb)
@@ -354,7 +471,7 @@ def main(stem):
         print("  power vias: %d fresh count(s) against %d unconnected before" % (n_counts[0], base))
     short = []
     n_added = 0
-    for i, (v, net, (vx, vy), w, b, want, have, got, why) in enumerate(rows):
+    for i, (v, net, (vx, vy), w, b, want, have, got, why, _joins) in enumerate(rows):
         mine = [a for a in added if a[1] == i]
         kept = sum(1 for a in mine if a[0] not in lifted)
         n_added += kept
@@ -364,7 +481,9 @@ def main(stem):
         if have + kept < want:
             short.append("%s at %.2f,%.2f: %.2f mm of track wants %d barrel(s) of %.2f, has %d "
                          "(blocked by %s)" % (net, vx, vy, w, want, b, have + kept, why or "nothing found"))
-    print("  power vias: %d wide-net via(s) short of barrels, %d via(s) added" % (len(rows), n_added))
+    kept_joins = sum(len(with_via.get(a[0], ())) for a in added if a[0] not in lifted)
+    print("  power vias: %d wide-net via(s) short of barrels, %d via(s) added, %d join(s) laid"
+          % (sum(1 for r in rows if r[5] > r[6]), n_added, kept_joins + n_old))
     for s in short:
         print("  power vias: COULD NOT FIT %s" % s)
     return n_added
