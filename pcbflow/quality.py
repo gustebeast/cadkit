@@ -143,6 +143,9 @@ HINT = {
            "it there -- printed plastic first, a neighbouring part that has its own screws next, "
            "one screw through the board last; a second screw only with a reason (a position the "
            "plastic cannot hold to its tolerance)",
+    "A36": "move the switching copper out of the band round the sensitive node (another layer "
+           "with a plane between, or a ground track between them), or shorten the run beside it; "
+           "raise max_len only with the coupled figure worked out in `why`",
     "A22": "put a ground way between them: order the connector power, ground, data (and "
            "its mirror on a wider housing), the same on every lead of the family",
 }
@@ -176,6 +179,7 @@ HARD = {
     "A34": ("medium density",),
     "A35": ("declares no mounting", "is not located", "nothing keeps it", "no hole at",
             "does not say what", "is not one of"),
+    "A36": ("gives no `why`", "matches no net", "names no aggressor", "is not a regular expression"),
     "A16": ("steady-state worst case", "can make NO CLAIM",
             "no worst-case voltage is declared", "NO voltage rating is declared",
             "states no `max`", "with no `src`", "gives no `why`"),
@@ -3504,6 +3508,160 @@ def _mount_holes(ctx):
         d = float(h[2]) if len(h) > 2 else MOUNT_HOLE_MIN
         if d >= MOUNT_HOLE_MIN:
             out.append((x, y, d))
+    return out
+
+
+COUPLE_BAND_MM = 0.6        # A36 default: copper this close, edge to edge on one layer, couples
+COUPLE_STEP_MM = 0.1        # the aggressor's track is walked in steps of this
+
+
+def _couple_victims(ctx, rx):
+    """The victim nets' copper: {layer: [(a, b, half width)]} for tracks, [(x, y, r)] for via
+    barrels (every layer), {layer: [(x0, y0, x1, y1)]} for pad boxes."""
+    segs, pads, vias, nets = collections.defaultdict(list), collections.defaultdict(list), [], set()
+    for t in ctx.board.GetTracks():
+        n = t.GetNetname()
+        if not n or not rx.search(n):
+            continue
+        nets.add(n)
+        if t.Type() == pcbnew.PCB_VIA_T:
+            vias.append((MM(t.GetPosition().x), MM(t.GetPosition().y), _via_dia(t) / 2, n))
+        else:
+            segs[t.GetLayer()].append(((MM(t.GetStart().x), MM(t.GetStart().y)),
+                                       (MM(t.GetEnd().x), MM(t.GetEnd().y)), MM(t.GetWidth()) / 2, n))
+    for n, plist in ctx.by_net.items():
+        if not rx.search(n):
+            continue
+        nets.add(n)
+        for ref, num, q in plist:
+            bb = q.GetBoundingBox()
+            box = (MM(bb.GetLeft()), MM(bb.GetTop()), MM(bb.GetRight()), MM(bb.GetBottom()), "%s (%s.%s)" % (n, ref, num))
+            for L in ctx.board.GetEnabledLayers().CuStack():
+                if q.IsOnLayer(L):
+                    pads[L].append(box)
+    return segs, vias, pads, nets
+
+
+def _couple_measure(ctx, victims, agg_rx, band):
+    """(mm of aggressor track inside `band` of victim copper, closest approach mm, where, nets)."""
+    segs, vias, pads, _ = victims
+    tot, best, nets = 0.0, (float("inf"), None), set()
+    for t in ctx.board.GetTracks():
+        n = t.GetNetname()
+        if t.Type() == pcbnew.PCB_VIA_T or not n or not agg_rx.search(n):
+            continue
+        nets.add(n)
+        L, hw = t.GetLayer(), MM(t.GetWidth()) / 2
+        a, b = (MM(t.GetStart().x), MM(t.GetStart().y)), (MM(t.GetEnd().x), MM(t.GetEnd().y))
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        # nothing of the victim near this track at all: skip the walk
+        reach = band + hw + 1.0
+        near_s = [v for v in segs.get(L, ()) if _seg_d(a, b, v[0], v[1]) - v[2] < reach]
+        near_v = [v for v in vias if _seg_d(a, b, (v[0], v[1]), (v[0], v[1])) - v[2] < reach]
+        near_p = [q for q in pads.get(L, ())
+                  if min(a[0], b[0]) - reach < q[2] and max(a[0], b[0]) + reach > q[0]
+                  and min(a[1], b[1]) - reach < q[3] and max(a[1], b[1]) + reach > q[1]]
+        if not (near_s or near_v or near_p):
+            # still a candidate for the closest approach, coarsely (segment to segment)
+            for v in segs.get(L, ()):
+                d = _seg_d(a, b, v[0], v[1]) - v[2] - hw
+                if d < best[0]:
+                    best = (d, "%s by %s on %s near (%.1f, %.1f)" % (n, v[3], ctx.board.GetLayerName(L), a[0], a[1]))
+            continue
+        k = max(1, int(math.ceil(length / COUPLE_STEP_MM)))
+        step = length / k
+        for i in range(k + 1):
+            pt = (a[0] + (b[0] - a[0]) * i / k, a[1] + (b[1] - a[1]) * i / k)
+            d, who = float("inf"), None
+            for v in near_s:
+                q = _seg_d(pt, pt, v[0], v[1]) - v[2] - hw
+                if q < d:
+                    d, who = q, v[3]
+            for v in near_v:
+                q = math.hypot(pt[0] - v[0], pt[1] - v[1]) - v[2] - hw
+                if q < d:
+                    d, who = q, v[3] + " via"
+            for q0 in near_p:
+                dx = max(q0[0] - pt[0], 0.0, pt[0] - q0[2])
+                dy = max(q0[1] - pt[1], 0.0, pt[1] - q0[3])
+                q = math.hypot(dx, dy) - hw
+                if q < d:
+                    d, who = q, q0[4] + " pad"
+            if d < band:
+                tot += step if 0 < i < k else step / 2      # trapezoid: the ends count half
+            if d < best[0]:
+                best = (d, "%s by %s on %s at (%.1f, %.1f)" % (n, who, ctx.board.GetLayerName(L), pt[0], pt[1]))
+    return tot, best[0], best[1], nets
+
+
+@rule("A36")
+def signal_coupling(ctx):
+    """A sensitive node keeps switching copper out of its band (owner 2026-12-04: a board has to
+    do its job WELL -- noise good layout avoids is a defect, and it is measured, not looked at).
+
+    notes quality.coupling is a list; each entry names the victim nets, the aggressor classes
+    and the limits:
+        {"victims": "^TIA_IN", "why": "photodiode summing nodes, 10 pA/rtHz",
+         "band": 0.6, "max_len": 0.0, "min_gap": 0.3,
+         "aggressors": {"LED drive (48 kHz, 0.64 A)": "LED_ROW$",
+                        "I2C (set-up only)": {"nets": "I2C2_", "max_len": 5.0, "why": "idle while sampling"}}}
+    For each class: the length of its tracks within `band` (edge to edge, SAME LAYER) of any
+    victim track, pad or via barrel must not exceed `max_len`, and nothing comes inside `min_gap`.
+    Not judged: copper on the layer above or below (put a plane between and say so in `why`).
+    A board with no declaration is not judged: declare the nodes, or {"none": "<why none>"}."""
+    decl = ctx.q.get("coupling")
+    if not decl:
+        return [("coupling", None, "no sensitive node declared (notes quality.coupling)")]
+    if isinstance(decl, dict):
+        if decl.get("none"):
+            return [("coupling", True, "declared: no sensitive node (%s)" % decl["none"])]
+        decl = [decl]
+    out = []
+    for e in decl:
+        vic = e.get("victims", "")
+        subj = "victims %s" % vic
+        if not e.get("why"):
+            out.append((subj, False, "%s gives no `why` (what the node is and what noise matters)" % subj))
+        try:
+            vrx = re.compile(vic)
+        except re.error as x:
+            out.append((subj, False, "%s is not a regular expression (%s)" % (subj, x)))
+            continue
+        victims = _couple_victims(ctx, vrx)
+        if not vic or not victims[3]:
+            out.append((subj, False, "%s matches no net on the board: stale declaration" % subj))
+            continue
+        aggs = e.get("aggressors") or {}
+        if not aggs:
+            out.append((subj, False, "%s names no aggressor class" % subj))
+            continue
+        for name, a in aggs.items():
+            a = a if isinstance(a, dict) else {"nets": a}
+            band = float(a.get("band", e.get("band", COUPLE_BAND_MM)))
+            max_len = float(a.get("max_len", e.get("max_len", 0.0)))
+            min_gap = float(a.get("min_gap", e.get("min_gap", 0.0)))
+            s2 = "%s <- %s" % (vic, name)
+            try:
+                arx = re.compile(a.get("nets", ""))
+            except re.error as x:
+                out.append((s2, False, "%s is not a regular expression (%s)" % (s2, x)))
+                continue
+            if max_len > 0 and not a.get("why", e.get("why")):
+                out.append((s2, False, "%s allows %.1f mm but gives no `why`" % (s2, max_len)))
+            tot, gap, where, nets = _couple_measure(ctx, victims, arx, band)
+            if not a.get("nets") or not nets:
+                out.append((s2, False, "%s matches no net with tracks on the board: stale declaration" % s2))
+                continue
+            near = "closest %.2f mm: %s" % (gap, where) if where else "nothing on a shared layer"
+            if tot > max_len + 0.05:
+                out.append((s2, False, "%s: %.1f mm of track within %.2f mm of the node (allowed %.1f); %s"
+                            % (name, tot, band, max_len, near)))
+            elif gap < min_gap - 1e-6:
+                out.append((s2, False, "%s: comes to %.2f mm of the node, under min_gap %.2f; %s"
+                            % (name, gap, min_gap, near)))
+            else:
+                out.append((s2, True, "%s: %.1f mm within %.2f mm (allowed %.1f); %s"
+                            % (name, tot, band, max_len, near)))
     return out
 
 

@@ -1112,6 +1112,30 @@ well-defined plastic retention cannot hold a critical position, two screws are t
 DECLARATION against the board; that the plastic features exist and the board goes in is M11's
 fit check, in the CAD.
 
+
+### A36 — Switching copper keeps out of a sensitive node's band
+
+**Rule.** A board with a node whose noise matters names it, names what can disturb it, and the
+copper is measured:
+
+    "quality": {"coupling": [
+        {"victims": "^TIA_IN", "why": "photodiode summing nodes; 48 kHz LED drive lands in band",
+         "band": 0.6, "max_len": 0.0, "min_gap": 0.3,
+         "aggressors": {"LED drive": "LED_ROW$",
+                        "I2C": {"nets": "I2C2_", "max_len": 5.0, "why": "idle while sampling"}}}]}
+
+- For each aggressor class, the length of its tracks within `band` mm (edge to edge, **same
+  layer**) of any victim track, pad or via barrel must not exceed `max_len`, and nothing may come
+  inside `min_gap`. Defaults: band 0.6, max_len 0, min_gap 0. A class may carry its own limits.
+- A `max_len` over zero needs a `why`. Victims or aggressors that match no net are a stale
+  declaration (hard), as is an entry with no `why`.
+- Not judged: copper on the layer above or below. Put a plane between and say so in `why`.
+- A board with no sensitive node says `"coupling": {"none": "<why>"}`; with no declaration the
+  rule reads n/a, so declaring is the reviewer's job at the manual pass.
+
+**Why.** Some noise is guaranteed; noise that layout can avoid is a design defect, and "looked
+fine" does not survive a re-route. Test: `pcbflow/test_quality_coupling.py`.
+
 ## Manual checks
 
 Sign each in `quality["manual"]` with what you checked against. If a rule does not apply
@@ -1520,3 +1544,4 @@ Never renumber a rule: boards sign and waive by id.
 | 2026-11-17 | a merged board: a compute module meant to load the board's microcontroller over UART, with BOOT0 and reset driven | the compute module's 5 V was switched on by that microcontroller's firmware, so a factory-blank board had no path in except the SWD pads -- found at review, before order | M43 (power and enables are part of the path; no firmware on any part, the compute module's included, may close the path -- the same board's data mux select and power enable were firmware-driven) |
 | 2026-12-03 | an eight-layer sensor board with parts on both faces, in the fab's placement preview | back-side parts sent at 90 or 270 previewed a half turn out (ten LEDs with the fab's "+" on the cathode land, a QFN with its dot across from pad 1) while back-side parts at 180 were right: the fab counts a back-side angle the other way round, and the rule in use had only ever been seen where the two agree | `fab_frames.placed_angle` (frame - KiCad + 180 on the back) and `pcbflow/test_fab_back_angle.py`; M30: on a board with back-side parts read one at 90 / 270 AND one at 0 / 180 in the preview |
 | 2026-12-03 | the owner, reviewing how each board of an instrument is held | boards had grown screws, ears and spring contacts one at a time, and nothing asked whether a board was held at all or by the least hardware | A35 (new): the board declares its locators in x, y and z and what retains it -- plastic, then a neighbouring part with its own screws, then one screw; a second only with a reason, or where a critical position needs it |
+| 2026-12-04 | an optical pickup board, re-read before order | switching LED and enable nets ran millimetres of track within 0.6 mm of the photodiode summing nodes; it was found by a one-off script, and nothing would have said so after the next re-route | A36 (new): a board names its sensitive nodes and their aggressors, and the coupled length and closest approach are measured against declared limits |
