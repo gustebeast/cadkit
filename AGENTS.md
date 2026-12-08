@@ -428,6 +428,13 @@ stays round; sideways or oblique it gets `holes.teardrop_hole`'s peak — pocket
 self-tap and clearance alike. Pass it wherever the part's orientation is known,
 so the hole follows the part if that orientation changes (None = plain cylinder).
 
+**Every round hole in a printed part comes from a cadkit cutter, never a bare cylinder**
+(`supports.printable_bore`; `holes.shaft_hole` for a shaft's or a bearing's seat; the
+fastener cutters for screws). A cylinder cut by hand gets no teardrop and no measured
+fit size. A hole that must stay round says so at the cutter with its reason:
+`round_because="..."`. A project's `tools/check_holes.py`, where it has one, fails on a
+new bare cylinder inside a `.cut(...)`; run it before you hand work over.
+
 **A screw clamping several parts: `ScrewJoint`.** Define the joint ONCE (entry point,
 direction, stock screw length, head recess, where the insert's pocket opens, where the
 hole stops) and hand it to every part: each cuts `joint.cutter(its own print_up)`, and
