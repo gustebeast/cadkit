@@ -89,6 +89,25 @@ SELF_SUPPORT_DEG = 45.0     # steepest ceiling that prints without support
 TEARDROP_OVERSIZE = 0.4
 
 
+# THE ONE EXCEPTION, SAID AT THE CUTTER (user, 2026-12-08: "Holes should always use the cadkit hole cutter. If
+# there's a special exception we can add a flag to the hole cutter to skip the teardrop"). Every cutter here and
+# supports.printable_bore takes round_because="<why>": the hole stays a plain round bore whatever the build
+# direction, at the size given (no teardrop, no fit= shrink). The reason is the argument, so the call site reads
+# as a decision; an empty one is refused. A bare cylinder is never the way to get a round hole.
+def _round_why(round_because):
+    """True when the caller asked for a plain round bore; an empty reason is an error."""
+    if round_because is None:
+        return False
+    if not str(round_because).strip():
+        raise ValueError("round_because needs the reason the hole stays round")
+    return True
+
+
+def _round_bore(d, length, axis_point, axis_dir):
+    return cq.Workplane("XY").add(cq.Solid.makeCylinder(d / 2.0, length, cq.Vector(*axis_point),
+                                                        cq.Vector(*_unit(axis_dir))))
+
+
 def _unit(v):
     n = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
     if n < 1e-12:
@@ -151,9 +170,12 @@ def shaft_hole_d(shaft_d, axis_dir, print_up=(0.0, 0.0, 1.0), limit_deg=SELF_SUP
 
 
 def shaft_hole(shaft_d, length, axis_point=(0.0, 0.0, 0.0), axis_dir=(1.0, 0.0, 0.0),
-               print_up=(0.0, 0.0, 1.0), limit_deg=SELF_SUPPORT_DEG, nozzle=0.8):
+               print_up=(0.0, 0.0, 1.0), limit_deg=SELF_SUPPORT_DEG, nozzle=0.8, round_because=None):
     """CUTTER for a shaft's seat: shaft_hole_d() across, a teardrop where the hole lies sideways in the
-    print, a plain round bore where it stands. From `axis_point` along `axis_dir` for `length`."""
+    print, a plain round bore where it stands. From `axis_point` along `axis_dir` for `length`.
+    `round_because`: keep it round, at the UPRIGHT fit size (see _round_why)."""
+    if _round_why(round_because):
+        return _round_bore(shaft_d + SHAFT_FIT_ROUND, length, axis_point, axis_dir)
     d = shaft_hole_d(shaft_d, axis_dir, print_up, limit_deg)
     if is_teardrop(axis_dir, print_up, limit_deg):
         return teardrop_hole(d, length, axis_point, axis_dir, print_up, limit_deg, nozzle)
@@ -164,8 +186,9 @@ def shaft_hole(shaft_d, length, axis_point=(0.0, 0.0, 0.0), axis_dir=(1.0, 0.0, 
 
 def teardrop_hole(d, length, axis_point=(0.0, 0.0, 0.0),
                   axis_dir=(1.0, 0.0, 0.0), print_up=(0.0, 0.0, 1.0),
-                  limit_deg=SELF_SUPPORT_DEG, nozzle=0.8, fit=False):
+                  limit_deg=SELF_SUPPORT_DEG, nozzle=0.8, fit=False, round_because=None):
     """`fit`: `d` is a ROUND hole's fit size -- drawn as_printed_d() (TEARDROP_OVERSIZE smaller).
+    `round_because`: the reason this hole stays a plain round bore of Ø`d` (see _round_why).
     CUTTER for a round hole: a Ø`d` cylinder from `axis_point` along
     `axis_dir` for `length`, its ceiling peaked toward `print_up` only as far
     as the hole's tilt requires (see OBLIQUE HOLES above), the peak DULLED to
@@ -176,6 +199,8 @@ def teardrop_hole(d, length, axis_point=(0.0, 0.0, 0.0),
     a longer length / earlier axis_point."""
     if d <= 0.0 or length <= 0.0 or nozzle < 0.0:
         raise ValueError("d and length must be > 0, nozzle >= 0")
+    if _round_why(round_because):
+        return _round_bore(d, length, axis_point, axis_dir)
     if fit:
         d = as_printed_d(d, axis_dir, print_up, limit_deg)
     a = _unit(axis_dir)

@@ -160,8 +160,10 @@ def _axis_case(axis_dir, print_up):
 
 def printable_bore(diameter, length, axis_point=(0.0, 0.0, 0.0),
                    axis_dir=(0.0, 1.0, 0.0), print_up=(0.0, 0.0, 1.0),
-                   overshoot=0.0, nozzle=0.8, fit=False):
+                   overshoot=0.0, nozzle=0.8, fit=False, round_because=None):
     """CUTTER for a round hole, shaped for the part's PRINT DIRECTION.
+    `round_because`: the reason this hole stays a plain round bore whatever the build direction (user,
+    2026-12-08: the exception is a flag here, never a bare cylinder); no teardrop and no fit= shrink.
     `fit`: `diameter` is a ROUND hole's fit size; sideways it is drawn TEARDROP_OVERSIZE
     smaller, since a teardrop prints bigger (cadkit.holes.as_printed_d). Use it for any hole
     whose fit matters: inserts, self-taps, pins, press fits. Cut it;
@@ -195,7 +197,12 @@ def printable_bore(diameter, length, axis_point=(0.0, 0.0, 0.0),
     o = float(overshoot)
     if o < 0.0:
         raise ValueError("overshoot must be >= 0")
-    case = _axis_case(axis_dir, print_up)
+    if round_because is not None:
+        if not str(round_because).strip():
+            raise ValueError("round_because needs the reason the hole stays round")
+        case = "along"
+    else:
+        case = _axis_case(axis_dir, print_up)
     if fit and case != "along":
         try:
             from .holes import TEARDROP_OVERSIZE
