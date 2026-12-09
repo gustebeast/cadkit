@@ -1642,7 +1642,13 @@
     else if (moved || !isFinite(sec.v)) sec.v = secHome();
     applySection();
   }
-  $('bSection').onclick = () => { if (!sec.on) sec.v = NaN; setSection(!sec.on); };
+  // Turned off and on again, the cut comes back where it was (axis, mm and side): the last
+  // cut is kept with the view, so it is also back after the window is closed and opened.
+  $('bSection').onclick = () => {
+    if (sec.on) setSection(false);
+    else if (isFinite(sec.v)) setSection(true, sec.axis, sec.v, sec.flip);
+    else setSection(true);
+  };
   $('bFlip').onclick = () => setSection(true, undefined, undefined, !sec.flip);
   for (const e of document.querySelectorAll('#secPanel .ax')) e.onclick = () => setSection(true, +e.dataset.a);
   $('secSlide').oninput = e => setSection(true, undefined, +e.target.value);
@@ -2237,7 +2243,11 @@
     if (!s) return;
     camera.position.fromArray(s.cam); controls.target.fromArray(s.tgt); controls.update();
     restoreVis({ names: s.hidden, deck: s.deck });
-    if (s.sec.on) setSection(true, s.sec.axis, s.sec.v, s.sec.flip);
+    if (s.sec) {                                    // the last cut, shown or not
+      sec.axis = s.sec.axis; sec.flip = s.sec.flip;
+      sec.v = s.sec.v === null ? NaN : s.sec.v;     // JSON writes NaN as null
+      if (s.sec.on) setSection(true, s.sec.axis, sec.v, s.sec.flip);
+    }
     if (s.mode === 'measure') setMode('measure');
   }
   let watchT = 0;                                   // the wait until the next look, while there is one
