@@ -1181,6 +1181,18 @@ access the bring-up will need.
   fit then turns the part to suit the numbers. For every polarised part record which
   terminal the fab's footprint calls pin 1, from its library or from the mark its
   previewer draws, against the terminal our pad 1 is.
+  **Checked by the pass (2026-12-15).** A two-ended polarised part (diode, LED, photodiode,
+  polarised capacitor) whose lands are the same set turned 180 degrees is one the fit can
+  orient either way, so the pass FAILS it until a reading is recorded, one per part number,
+  in the project's `polarity_reads.json` (beside the boards' `out/`, or the path in
+  `quality.polarity_reads`): the fab's mark (`mark`: "+", chamfer, pin-1 dot), the pad of
+  ours it stands on (`on_pad`), which terminal that is (`means`: anode / cathode), every
+  angle the package sends it at (`sent`: "bottom 90"), the order it was read on and the
+  date. A reading stops counting when the package sends an angle it does not list, and a
+  `means` that contradicts the pad's net name (an `_K` net called the anode) fails. A
+  bidirectional part is recorded `"unpolarised": "<why>"` with the datasheet in `src`.
+  The reading is of what the FAB draws -- the order-page preview or the engineer's picture
+  -- never of our own render.
 - **M3 — The return path matches the supply path.** For each `power_paths` entry, the
   ground return from the load back to the entry is a pour or copper at least as wide, and
   does not neck through a single via or a slot in the plane. High-current returns do not
@@ -1543,5 +1555,6 @@ Never renumber a rule: boards sign and waive by id.
 | 2026-10-12 | four boards of one instrument with a microcontroller each, at first order | none could take its first firmware from a computer and a cable: eleven sensor boards had no USB at all and needed a printed pogo jig and a probe, two needed a probe or a strap bridged by hand to reach the ROM loader, and one wired only the high-speed port its ROM loader does not serve. Two probes, seventeen soldered tails and a jig were bought to install firmware once | M43 |
 | 2026-11-17 | a merged board: a compute module meant to load the board's microcontroller over UART, with BOOT0 and reset driven | the compute module's 5 V was switched on by that microcontroller's firmware, so a factory-blank board had no path in except the SWD pads -- found at review, before order | M43 (power and enables are part of the path; no firmware on any part, the compute module's included, may close the path -- the same board's data mux select and power enable were firmware-driven) |
 | 2026-12-03 | an eight-layer sensor board with parts on both faces, in the fab's placement preview | back-side parts sent at 90 or 270 previewed a half turn out (ten LEDs with the fab's "+" on the cathode land, a QFN with its dot across from pad 1) while back-side parts at 180 were right: the fab counts a back-side angle the other way round, and the rule in use had only ever been seen where the two agree | `fab_frames.placed_angle` (frame - KiCad + 180 on the back) and `pcbflow/test_fab_back_angle.py`; M30: on a board with back-side parts read one at 90 / 270 AND one at 0 / 180 in the preview |
+| 2026-12-15 | the same sensor board, after it was paid for: the fab's engineer sent a 2D picture asking us to confirm ten emitters | all ten had the cathode on the wrong end. The 12-03 preview reading that had "proved" the angle was itself misread, and the frame fit -- two identical end lands -- could not tell; nothing else stood between the fit and the build | M2 is checked by the pass: a polarised part whose lands look the same turned round FAILS until a reading of the fab's own mark is recorded against the angle sent (`quality._ev_m2`, `pcbflow/test_quality_polarity.py`) |
 | 2026-12-03 | the owner, reviewing how each board of an instrument is held | boards had grown screws, ears and spring contacts one at a time, and nothing asked whether a board was held at all or by the least hardware | A35 (new): the board declares its locators in x, y and z and what retains it -- plastic, then a neighbouring part with its own screws, then one screw; a second only with a reason, or where a critical position needs it |
 | 2026-12-04 | an optical pickup board, re-read before order | switching LED and enable nets ran millimetres of track within 0.6 mm of the photodiode summing nodes; it was found by a one-off script, and nothing would have said so after the next re-route | A36 (new): a board names its sensitive nodes and their aggressors, and the coupled length and closest approach are measured against declared limits |

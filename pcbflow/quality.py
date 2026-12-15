@@ -4323,7 +4323,165 @@ def _ev_m42(ctx):
     return finds, auto, residual
 
 
-EVIDENCE = {"M12": _ev_m12, "M30": _ev_m30, "M32": _ev_m32, "M37": _ev_m37, "M42": _ev_m42}
+# ── M2: A POLARISED PART WHOSE PADS LOOK THE SAME BOTH WAYS ROUND (2026-12-15) ─────────
+# ⚠ THE FRAME FIT CANNOT SEE WHICH END IS WHICH. fab_frames fits the fab's footprint onto ours
+# by pad NUMBER; a two-ended part (diode, LED, photodiode) has end lands that are the same size,
+# so a library that numbers the other terminal 1 fits just as well a half turn out. On a
+# sensor board ordered 2026-12-10 the fab's engineer drew all ten emitters with the cathode on
+# the wrong end; the order-page reading of 12-03 that "proved" the angle had been misread, and
+# nothing but that one reading stood between the fit and the build. So such a part FAILS here
+# until a person has read the fab's own mark (its "+", its chamfer or its pin-1 dot) against
+# our pad and recorded it -- and the reading stops counting the moment the angle sent changes.
+# Readings live in the project, one per part number: polarity_reads.json beside the board's
+# out/ directory (or the path in quality.polarity_reads), e.g.
+#   {"C5137034": {"part": "VSMB2000X01", "mark": "+", "on_pad": "2", "means": "anode",
+#                 "sent": ["bottom 90"], "order": "Y48", "read": "2026-12-15",
+#                 "by": "fab engineer's 2D picture, against pcbnew"},
+#    "C93623": {"part": "ESD5B5.0ST1G", "unpolarised": "bidirectional TVS", "src": "onsemi p.1"}}
+POLAR_REF = re.compile(r"^(D|LED|PD|ZD|TVS|CP|VD|LD|IR)[A-Za-z]*\d", re.I)
+POLAR_FP = re.compile(r"LED|Diode|SOD|SMA\b|SMB\b|SMC\b|CP_|Polarized|Photodiode|VEMD|VSMB", re.I)
+CATHODE_NET = re.compile(r"(^|[_/])(K\d*|CATH\w*|KATH\w*)$|_K\d+$", re.I)
+ANODE_NET = re.compile(r"(^|[_/])(A\d*|ANODE\w*)$|_A\d+$", re.I)
+
+
+def half_turn_alike(lands, tol=0.05):
+    """True if the copper lands [(x, y, w, h), ...] (footprint frame; w, h as drawn at the
+    land's own angle) are the same set turned 180 degrees about their middle -- numbers aside."""
+    if len(lands) < 2:
+        return False
+    cx = sum(l[0] for l in lands) / len(lands)
+    cy = sum(l[1] for l in lands) / len(lands)
+    left = list(lands)
+    for x, y, w, h in lands:
+        tx, ty = 2 * cx - x, 2 * cy - y
+        hit = next((i for i, (a, b, c, d) in enumerate(left)
+                    if abs(a - tx) <= tol and abs(b - ty) <= tol
+                    and abs(c - w) <= tol and abs(d - h) <= tol), None)
+        if hit is None:
+            return False
+        left.pop(hit)
+    return True
+
+
+def _lands(fp):
+    out = []
+    k = math.radians(fp.GetOrientationDegrees())
+    o = fp.GetPosition()
+    for p in fp.Pads():
+        if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH:
+            continue
+        q = p.GetPosition()
+        dx, dy = (q.x - o.x) / 1e6, (q.y - o.y) / 1e6          # back to the footprint's frame
+        x = dx * math.cos(k) - dy * math.sin(k)
+        y = dx * math.sin(k) + dy * math.cos(k)
+        s = p.GetSize()
+        turn = (p.GetOrientationDegrees() - fp.GetOrientationDegrees()) % 180
+        w, h = s.x / 1e6, s.y / 1e6
+        if abs(turn - 90) < 1:
+            w, h = h, w
+        out.append((round(x, 3), round(y, 3), round(w, 3), round(h, 3)))
+    return out
+
+
+def _package_rows(ctx):
+    """{ref: (code, 'top'|'bottom', angle)} from the fab package's own files, or None."""
+    import zipfile
+    man, same = _manifest(ctx)
+    if man is None or not same:
+        return None
+    z = os.path.join(os.path.dirname(os.path.abspath(ctx.stem)), "fab", man.get("zip") or ctx.name + ".zip")
+    import csv
+    with zipfile.ZipFile(z) as zf:
+        names = zf.namelist()
+        bom = next(n for n in names if n.endswith("-bom.csv"))
+        cpl = next(n for n in names if n.endswith("-cpl.csv"))
+        code = {}
+        for r in csv.DictReader(io.StringIO(zf.read(bom).decode("utf-8-sig"))):
+            c = next((r[k] for k in r if k and "LCSC" in k.upper()), "")
+            for d in (r.get("Designator") or "").split(","):
+                code[d.strip()] = c.strip()
+        rows = {}
+        for r in csv.reader(io.StringIO(zf.read(cpl).decode("utf-8-sig"))):
+            if len(r) >= 5 and r[0] in code:
+                rows[r[0]] = (code[r[0]], r[3].strip().lower(), float(r[4]) % 360.0)
+    return rows
+
+
+def _polarity_reads(ctx):
+    path = ctx.q.get("polarity_reads") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(ctx.stem))), "polarity_reads.json")
+    try:
+        return json.load(open(path, encoding="utf-8")), path
+    except OSError:
+        return {}, path
+
+
+def _ev_m2(ctx):
+    rows = _package_rows(ctx)
+    if rows is None:
+        return [], None, ("package this board (fab_package): M2 reads the angles the package "
+                          "sends for every two-ended polarised part")
+    reads, path = _polarity_reads(ctx)
+    groups = collections.defaultdict(list)          # code -> [(ref, fp)]
+    for ref, fp in ctx.fps.items():
+        name = fp.GetFPIDAsString().split(":")[-1]
+        if ref not in rows or not (POLAR_REF.match(ref) or POLAR_FP.search(name)):
+            continue
+        if re.match(r"^(U|Q|J|R|L|FB)\d", ref, re.I):
+            continue
+        if half_turn_alike(_lands(fp)):
+            groups[rows[ref][0]].append((ref, fp))
+    finds = []
+    for code, parts in sorted(groups.items()):
+        refs = sorted((r for r, _ in parts), key=_nat)
+        who = refs[0] if len(refs) == 1 else "%s..%s (%d)" % (refs[0], refs[-1], len(refs))
+        sent = sorted({"%s %g" % (rows[r][1], rows[r][2]) for r in refs})
+        rd = reads.get(code)
+        if rd and rd.get("unpolarised"):            # bidirectional: no wrong way round
+            if not (rd.get("src") or "").strip():
+                finds.append("%s %s: %s calls it unpolarised but gives no `src` (the datasheet "
+                             "page that says it is bidirectional)" % (code, who, os.path.basename(path)))
+            continue
+        if not rd:
+            finds.append("%s %s %s: its lands are the same turned round, so the frame fit cannot "
+                         "show which end the fab puts pin 1 -- read the fab's mark against our pad "
+                         "in its preview and record it in %s (sent: %s)"
+                         % (code, who, ctx.fps[refs[0]].GetValue(), os.path.basename(path),
+                            ", ".join(sent)))
+            continue
+        missing = [k for k in ("mark", "on_pad", "means", "sent", "order", "read") if not rd.get(k)]
+        if missing:
+            finds.append("%s %s: the reading in %s lacks %s" % (code, who, os.path.basename(path),
+                                                              ", ".join(missing)))
+            continue
+        seen = {" ".join(str(s).lower().split()) for s in rd["sent"]}
+        new = [s for s in sent if s.lower() not in seen]
+        if new:
+            finds.append("%s %s: now sent at %s, but the reading (%s, %s) saw %s -- read it again"
+                         % (code, who, ", ".join(new), rd["order"], rd["read"], ", ".join(sorted(seen))))
+            continue
+        means = str(rd["means"]).lower()
+        for ref, fp in parts:
+            pad = ctx.pads.get("%s.%s" % (ref, rd["on_pad"]))
+            if pad is None:
+                finds.append("%s %s: the reading puts the mark on pad %s, which %s does not have"
+                             % (code, who, rd["on_pad"], ref))
+                break
+            net = pad.GetNetname()
+            if ("anode" in means and CATHODE_NET.search(net)) or ("cathode" in means and ANODE_NET.search(net)):
+                finds.append("%s %s: the reading says the mark (%s) on pad %s is the %s, but %s pad %s "
+                             "is net %s" % (code, who, rd["mark"], rd["on_pad"], means, ref, rd["on_pad"], net))
+                break
+    auto = ("%d two-ended polarised part number(s) whose lands look the same turned round, each "
+            "read in the fab's preview at the angle sent now (%s)"
+            % (len(groups), ", ".join(sorted(groups)) or "none")) if groups else \
+        "no two-ended polarised part whose lands look the same turned round"
+    return finds, auto, ("the rest of M2: for every other polarised part, the cathode/negative "
+                         "pin in the generator is the pad the footprint numbers as that pin")
+
+
+EVIDENCE = {"M2": _ev_m2, "M12": _ev_m12, "M30": _ev_m30, "M32": _ev_m32, "M37": _ev_m37,
+            "M42": _ev_m42}
 
 
 def doc_rules():
@@ -4419,7 +4577,9 @@ def run(stem, verbose=True, brief=False):
                 say("        %-6s %s %s" % (st, mid, f))
             fails += nf
             if nf:
+                # a failing rule is not also signed: the note beside it would read as "ok"
                 say("  FAIL %-4s %s -- %d finding(s)" % (mid, title, nf))
+                continue
             if residual is None and not nf:
                 results.append({"rule": mid, "subject": title, "status": "signed",
                                 "text": (note + " | " if note else "") + "auto: " + (auto_txt or "")})
