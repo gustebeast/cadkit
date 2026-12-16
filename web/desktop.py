@@ -1,11 +1,11 @@
 """The viewer as a desktop app, path traced on the graphics card.
 
-    py -3.12 -m cadkit.web.desktop                 # this project's last-built model
-    py -3.12 -m cadkit.web.desktop --dir <folder>  # another model folder
-    py -3.12 -m cadkit.web.desktop --build         # (re)build the program first
+    python3.12 -m cadkit.web.desktop                 # this project's last-built model
+    python3.12 -m cadkit.web.desktop --dir <folder>  # another model folder
+    python3.12 -m cadkit.web.desktop --build         # (re)build the program first
 
 ONE WINDOW, A TAB A PROJECT. The app (`cadkit/desktop`, Rust on wgpu: the card's
-ray-tracing hardware through DirectX 12 or Vulkan) shows THE SAME PAGE the browser does
+ray-tracing hardware, through Vulkan, or DirectX 12 on Windows) shows THE SAME PAGE the browser does
 (`viewer/index.html`: every control, the parts list, the measure tool, the rig), laid
 see-through over a path tracer that draws the picture. While anything moves the picture
 is a few samples a pixel, denoised; at rest it gathers to a finished picture in a
@@ -21,7 +21,7 @@ ever shown. This module is only how a project REACHES it:
   * a build tells it there is a new model (`notify`, called by cadkit.web.view.show):
     the project's tab reloads if it is the one shown, gets a dot if it is not. Nothing
     is opened and nothing comes forward. If the app is not running, nothing happens.
-  * the app is where a model is looked at whenever it is installed: `py -m
+  * the app is where a model is looked at whenever it is installed: `python3.12 -m
     cadkit.web.view` opens the project's tab in it, starting it if it is not running.
     A build never starts it (CADKIT_VIEWER=desktop in the environment lets it).
 
@@ -30,9 +30,11 @@ answers /ping, /open?dir=..&focus=0|1 and /quit; a second start hands over and e
 
 The program is built on this machine with Rust's `cargo` (rustup.rs; `CADKIT_CARGO`
 names one that is not on the PATH), OUTSIDE the project and any synced folder, in
-`%LOCALAPPDATA%/cadkit-desktop` (`CADKIT_DESKTOP_HOME` moves it):
+`%LOCALAPPDATA%/cadkit-desktop`, on Linux `~/.local/share/cadkit-desktop`
+(`CADKIT_DESKTOP_HOME` moves it):
     target/                 the build
-    app/CadkitViewer.exe    THE PROGRAM, at a path that never changes (pin THIS one)
+    app/CadkitViewer.exe    THE PROGRAM, at a path that never changes (pin THIS one);
+                            `app/cadkit-viewer` on Linux
     data/                   what it remembers: its tabs, its projects, the window's place
 It is built again when its source (or the page) is newer, and installed over the old
 one: a running app is asked to quit, replaced, and started again with its tabs.
@@ -41,25 +43,30 @@ of the source differs from what the installed program was built from, and is not
 older copy (another project's cadkit not yet brought up to date), a detached
 `--update` rebuilds and reinstalls it. A running app is quit and started again (it
 comes back with its tabs); one that is not running is not started. Nobody is asked.
-Windows only so far: the window layering is Windows'.
+WINDOWS AND LINUX (what differs in the program is in desktop/src/platform). On Linux it
+needs a Wayland desktop (the page is laid over the picture by the compositor; `usable`)
+and WebKitGTK (webkit2gtk-4.1), and an install puts it in the applications menu, where
+it can be pinned from. Anywhere else the model is shown in the browser.
 
 NVIDIA's DLSS Ray Reconstruction is built in when NVIDIA's DLSS SDK is on this machine
 (`dlss_sdk()`: `CADKIT_DLSS_SDK`, else `sdk/` beside the build, else the new_codes
 tracer's), and its two DLLs are put beside the program. It is used unless
 DESK_DLSS=0, on an RTX card. NVIDIA's SDK licence applies to those DLLs: they are
-never put in a repository.
+never put in a repository. Windows only.
 """
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+import errno
 import glob
 import json
 import os
 import pathlib
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -69,7 +76,10 @@ SRC = pathlib.Path(__file__).resolve().parents[1] / "desktop"
 PAGE = pathlib.Path(__file__).resolve().parent / "viewer" / "index.html"
 PORT = 8136
 PROBE_PORT = 18136     # a `desk --probe` run's door (desktop/src/door.rs): tests never touch the user's app
-NAME = "CadkitViewer.exe"
+WINDOWS = os.name == "nt"
+LINUX = sys.platform.startswith("linux")
+NAME = "CadkitViewer.exe" if WINDOWS else "cadkit-viewer"
+APP_ID = "cadkit-viewer"        # Linux: the .desktop file's name, which the window says too (platform/linux)
 
 
 def port():
@@ -106,8 +116,20 @@ def ping():
 
 
 def _open(folder, focus):
-    return _ask("/open?" + urllib.parse.urlencode({"dir": str(pathlib.Path(folder).resolve()),
-                                                   "focus": int(bool(focus))}))
+    """The tab of `folder` (None: whichever is shown), and with `focus` the window in front."""
+    q = {"focus": int(bool(focus))}
+    if folder is not None:
+        q["dir"] = str(pathlib.Path(folder).resolve())
+    token = os.environ.get("XDG_ACTIVATION_TOKEN")     # Linux: what started us was given leave to come in front
+    if focus and token:
+        q["token"] = token
+    return _ask("/open?" + urllib.parse.urlencode(q))
+
+
+def _may_come_forward(app):
+    """This process may come in front: the running app is given that (Windows; see _open for Linux)."""
+    if WINDOWS:
+        ctypes.windll.user32.AllowSetForegroundWindow(int(app.get("pid", 0)))
 
 
 def notify(model_dir):
@@ -123,10 +145,21 @@ def notify(model_dir):
 
 
 # ── where the program lives ───────────────────────────────────────────────────────
+def usable():
+    """The app can show itself on this system: Windows, or a Linux Wayland desktop."""
+    return WINDOWS or (LINUX and bool(os.environ.get("WAYLAND_DISPLAY")))
+
+
+def _data_home():
+    """Linux: where a user's programs keep their files."""
+    return pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local" / "share")
+
+
 def home():
     """The folder the program is built, installed and keeps its data in.
     CADKIT_DESKTOP_HOME says; else a running app's own (the folder above its app/);
-    else %LOCALAPPDATA%/cadkit-desktop -- but a packaged Python is shown a private copy
+    else ~/.local/share/cadkit-desktop on Linux, and on Windows
+    %LOCALAPPDATA%/cadkit-desktop -- but a packaged Python is shown a private copy
     of AppData, and what it writes there REALLY lives under
     %LOCALAPPDATA%/Packages/<package>/LocalCache/Local: if the app is installed there
     and not in the plain place, that is where it is."""
@@ -137,8 +170,8 @@ def home():
     if app and pathlib.Path(app.get("exe", "")).parent.name == "app":
         return pathlib.Path(app["exe"]).parent.parent
     base = os.environ.get("LOCALAPPDATA")
-    if not base:
-        return pathlib.Path.home() / ".cache" / "cadkit-desktop"
+    if not WINDOWS or not base:
+        return _data_home() / "cadkit-desktop"
     plain = pathlib.Path(base) / "cadkit-desktop"
     if not (plain / "app" / NAME).exists():
         for exe in glob.glob(os.path.join(glob.escape(base), "Packages", "*", "LocalCache", "Local",
@@ -156,10 +189,14 @@ def program():
     return home() / "app" / NAME
 
 
+def _sources():
+    """Every file the program is made of. (The page is built INTO it: a newer page is a newer program.)"""
+    return sorted([SRC / "Cargo.toml", SRC / "Cargo.lock", SRC / "build.rs", SRC / "icon.ico", PAGE,
+                   *(f for f in (SRC / "src").rglob("*") if f.is_file())])
+
+
 def _newest_source():
-    # (the page is built INTO the program: a newer page is a newer program)
-    return max(f.stat().st_mtime for f in [SRC / "Cargo.toml", SRC / "Cargo.lock", SRC / "build.rs",
-                                           SRC / "icon.ico", PAGE, *(SRC / "src").iterdir()])
+    return max(f.stat().st_mtime for f in _sources())
 
 
 def stale():
@@ -168,16 +205,11 @@ def stale():
 
 
 # ── kept current by the builds ────────────────────────────────────────────────────
-def _sources():
-    return sorted([SRC / "Cargo.toml", SRC / "Cargo.lock", SRC / "build.rs", SRC / "icon.ico", PAGE,
-                   *(f for f in (SRC / "src").iterdir() if f.is_file())])
-
-
 def _source_hash():
     import hashlib
     h = hashlib.sha256()
     for f in _sources():
-        h.update(f.name.encode() + b"\0" + f.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+        h.update(os.path.relpath(f, SRC).replace(os.sep, "/").encode() + b"\0" + f.read_bytes().replace(b"\r\n", b"\n") + b"\0")
     return h.hexdigest()
 
 
@@ -211,7 +243,7 @@ def _stamp():
 def wants_update():
     """The installed program was built from other source than this copy's. False when
     it is not installed (nothing to keep current) or cargo is missing."""
-    if os.name != "nt" or not program().exists() or find_cargo()[0] is None:
+    if not (WINDOWS or LINUX) or not program().exists() or find_cargo()[0] is None:
         return False
     return _stamp().get("hash") != _source_hash()
 
@@ -223,14 +255,7 @@ def refresh():
         if not wants_update():
             return False
         home().mkdir(parents=True, exist_ok=True)
-        log = open(home() / "update.log", "ab")
-        # CREATE_NO_WINDOW, NOT DETACHED_PROCESS: Windows ignores NO_WINDOW beside DETACHED, and a
-        # detached process has no console, so every console child it runs (cargo, rustc, build
-        # scripts) opened a VISIBLE console of its own. A hidden console is inherited instead.
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        subprocess.Popen([sys.executable, "-m", "cadkit.web.desktop", "--update"], cwd=str(SRC.parents[1]),
-                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, creationflags=flags,
-                         close_fds=True)
+        _detached([sys.executable, "-m", "cadkit.web.desktop", "--update"], SRC.parents[1], home() / "update.log")
         return True
     except Exception:
         return False
@@ -306,7 +331,7 @@ def dlss_sdk():
     """(the DLSS DLLs' folder, extra environment for cargo) when NVIDIA's DLSS SDK is on this
     machine, else None. A folder holding DLSS/ (NVIDIA's SDK), Vulkan-Headers/ (Khronos', named
     as VULKAN_SDK) and clang/ (any folder below it with libclang.dll, e.g. the PyPI wheel's)."""
-    if os.name != "nt":
+    if not WINDOWS:
         return None
     roots = [os.environ.get("CADKIT_DLSS_SDK"), str(home() / "sdk")]
     if os.environ.get("LOCALAPPDATA"):
@@ -335,6 +360,10 @@ def build():
     if cargo is None:
         raise SystemExit("cadkit desktop: Rust's cargo was not found. Install Rust (https://rustup.rs), "
                          "or set CADKIT_CARGO to a cargo executable, and run this again.")
+    if LINUX and shutil.which("pkg-config") and subprocess.run(["pkg-config", "--exists", "webkit2gtk-4.1"]).returncode:
+        raise SystemExit("cadkit desktop: WebKitGTK was not found: install your distribution's webkit2gtk-4.1 "
+                         "(Arch: webkit2gtk-4.1, Fedora: webkit2gtk4.1-devel, Debian/Ubuntu: libwebkit2gtk-4.1-dev), "
+                         "and run this again.")
     home().mkdir(parents=True, exist_ok=True)
     print("cadkit desktop: building (the first build takes a few minutes)")
     sys.stdout.flush()
@@ -371,6 +400,7 @@ def install():
     src, dst = built(), program()
     dst.parent.mkdir(parents=True, exist_ok=True)
     _put_dlls(src.parent, dst.parent)
+    _menu_entry()
     if dst.exists() and (dst.stat().st_size, int(dst.stat().st_mtime)) == (src.stat().st_size, int(src.stat().st_mtime)):
         return False, False
     was = ping() is not None
@@ -383,12 +413,65 @@ def install():
         try:
             shutil.copy2(src, dst)
             break
-        except PermissionError:
+        except OSError as e:
+            if not isinstance(e, PermissionError) and e.errno != errno.ETXTBSY:     # (in use: Windows', Linux's word)
+                raise
             time.sleep(0.1)
     else:
         raise SystemExit("cadkit desktop: %s is in use and could not be replaced" % dst)
     print("cadkit desktop: installed %s" % dst)
     return True, was
+
+
+def _menu_entry():
+    """Linux: the program in the applications menu, with its icon (the largest picture of icon.ico). The
+    window says it is this entry's (its Wayland app id), so the taskbar shows both, and pins it."""
+    if not LINUX:
+        return
+    ico = (SRC / "icon.ico").read_bytes()
+    entries = [struct.unpack_from("<BBBBHHII", ico, 6 + 16 * i) for i in range(struct.unpack_from("<H", ico, 4)[0])]
+    size, at = max(((e[0] or 256, e[6], e[7]) for e in entries if ico[e[7]:e[7] + 4] == b"\x89PNG"))[1:]
+    icon = _data_home() / "icons" / "hicolor" / "256x256" / "apps" / (APP_ID + ".png")
+    entry = _data_home() / "applications" / (APP_ID + ".desktop")
+    text = ("[Desktop Entry]\nType=Application\nName=CADkit Viewer\nComment=3D models, path traced\n"
+            'Exec="%s"\nIcon=%s\nCategories=Graphics;3DGraphics;Viewer;\nStartupNotify=true\n'
+            "StartupWMClass=%s\n" % (program(), APP_ID, APP_ID))
+    for f, data in ((icon, ico[at:at + size]), (entry, text.encode())):
+        if not f.is_file() or f.read_bytes() != data:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(data)
+
+
+def _detached(argv, cwd, log=None):
+    """Run `argv` as nobody's child: what started it is free to end. Returns its pid (None: not known).
+    ON LINUX THE USER'S SYSTEMD RUNS IT: a child, even in a session of its own, stays in the control group of
+    the shell or memory-capped job that started it, and goes when that group is ended. Without systemd, a
+    session of its own is what there is."""
+    argv = [str(a) for a in argv]
+    if WINDOWS:
+        # CREATE_NO_WINDOW, NOT DETACHED_PROCESS: Windows ignores NO_WINDOW beside DETACHED, and a
+        # detached process has no console, so every console child it runs (cargo, rustc, build
+        # scripts) opened a VISIBLE console of its own. A hidden console is inherited instead.
+        how = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+    else:
+        how = {"start_new_session": True}
+        if shutil.which("systemd-run"):
+            unit = "cadkit-viewer-%d-%d.service" % (os.getpid(), time.time_ns() % 10**9)
+            keep = [k for k in os.environ if k in ("PATH", "DISPLAY", "WAYLAND_DISPLAY", "XDG_ACTIVATION_TOKEN",
+                                                   "XDG_DATA_HOME", "XDG_CACHE_HOME", "PYTHONPATH", "LANG")
+                    or k.startswith(("CADKIT_", "DESK_", "WEBKIT_", "CARGO_", "RUSTUP_"))]
+            cmd = ["systemd-run", "--user", "--collect", "--quiet", "--unit", unit, "--working-directory", str(cwd),
+                   *("--setenv=" + k for k in keep)]
+            if log:
+                cmd += ["-p", "StandardOutput=append:%s" % log, "-p", "StandardError=append:%s" % log]
+            if subprocess.run(cmd + ["--", *argv], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode == 0:
+                r = subprocess.run(["systemctl", "--user", "show", "-p", "MainPID", "--value", unit],
+                                   capture_output=True, text=True)
+                return int(r.stdout.strip() or 0) or None
+    out = open(log, "ab") if log else subprocess.DEVNULL
+    return subprocess.Popen(argv, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                            close_fds=True, **how).pid
 
 
 def _in_job():
@@ -436,8 +519,16 @@ def _launch_by_shell(target):
 
 def _alive(pid):
     """The process `pid` is running."""
-    if os.name != "nt" or not pid:
+    if not pid:
         return False
+    if not WINDOWS:
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except PermissionError:
+            return True
+        except OSError:
+            return False
     k = ctypes.windll.kernel32
     k.OpenProcess.restype = ctypes.c_void_p
     h = k.OpenProcess(0x1000, False, int(pid))         # PROCESS_QUERY_LIMITED_INFORMATION
@@ -455,12 +546,13 @@ def start(*args):
     again" and no app was left, 2026-11-22), so there the user's shell starts it (`_launch_by_shell`)
     by the program's real path (`_real`: the app finds its data from where it is). Explorer passes
     no arguments: an --open is handed to the app once it answers (`start_surely`)."""
-    if os.name == "nt" and _in_job():
+    if not WINDOWS:
+        _detached([program(), *args], program().parent)
+        return
+    if _in_job():
         _launch_by_shell(program())
         return
-    flags = 0
-    if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen([str(program()), *args], cwd=str(program().parent), stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True)
 
@@ -470,6 +562,12 @@ def check_launch(secs=4.0):
     waits 60 s, opened as start() opens the app (its program, wscript, has no window); True when it
     is alive `secs` later. Its pid is printed: a caller in a tool's shell looks again after that
     shell has ended -- the real test, that it outlives the job."""
+    if not WINDOWS:
+        pid = _detached(["sleep", "60"], pathlib.Path.home())
+        time.sleep(secs)
+        ok = _alive(pid)
+        print("cadkit desktop: launch check: pid %s; alive after %.0f s: %s" % (pid, secs, ok))
+        return ok
     import tempfile
     vbs = pathlib.Path(tempfile.gettempdir()) / ("cadkit_launch_check_%d.vbs" % os.getpid())
     vbs.write_text("WScript.Sleep 60000\n"                    # (when done it tidies itself away)
@@ -523,11 +621,11 @@ def open_project(model_dir, focus=True, launch=True):
     try:
         app = ping()
         if app is not None:
-            if focus and os.name == "nt":             # this process may come in front: the app is given that
-                ctypes.windll.user32.AllowSetForegroundWindow(int(app.get("pid", 0)))
+            if focus:
+                _may_come_forward(app)
             got = _open(model_dir, focus)
             return bool(got and got.get("ok"))
-        if launch and program().exists():
+        if launch and usable() and program().exists():
             start("--open", str(pathlib.Path(model_dir).resolve()))
             return True
     except Exception:
@@ -544,8 +642,9 @@ def main(argv=None):
     ap.add_argument("--check-launch", action="store_true",
                     help="self-check: open a windowless 60 s script the way the app is started; see it stay up")
     a = ap.parse_args(argv)
-    if os.name != "nt":
-        raise SystemExit("cadkit desktop: Windows only so far")
+    if not (WINDOWS or LINUX):
+        raise SystemExit("cadkit desktop: Windows and Linux only; here `python3.12 -m cadkit.web.view` shows the "
+                         "model in the browser")
     if a.check_launch:
         raise SystemExit(0 if check_launch() else "cadkit desktop: the launch check FAILED")
     if a.update:
@@ -562,13 +661,16 @@ def main(argv=None):
     if not has_model:
         print("cadkit desktop: no model in %s (build the project, and it shows itself)" % folder)
     app = ping()
+    if app is None and not usable():
+        raise SystemExit("cadkit desktop: the app needs a Wayland desktop (WAYLAND_DISPLAY is not set); "
+                         "`python3.12 -m cadkit.web.view` shows the model in the browser")
     if app is None:
         if not start_surely(*(["--open", str(folder.resolve())] if has_model else [])):
             raise SystemExit("cadkit desktop: %s was started and never answered" % program())
         print("cadkit desktop: started %s" % program())
     else:
-        ctypes.windll.user32.AllowSetForegroundWindow(int(app.get("pid", 0)))
-        got = _open(folder, True) if has_model else _ask("/open?focus=1")
+        _may_come_forward(app)
+        got = _open(folder if has_model else None, True)
         if has_model and not (got and got.get("ok")):
             raise SystemExit("cadkit desktop: the app did not open %s: %s" % (folder, got and got.get("error")))
         print("cadkit desktop: %s" % ("its tab is in front" if has_model else "the app is in front"))

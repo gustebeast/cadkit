@@ -163,6 +163,10 @@ page works in both, and only what changes THE PICTURE needs a word to the tracer
 a few samples a pixel, denoised; at rest it gathers to a finished picture
 in well under a second and then stops working the card. The program is built on first use with Rust's cargo and kept outside
 the project (`cadkit/web/desktop.py` says where).
+What differs between systems is in `desktop/src/platform`; a fix belongs in the shared code unless it is a
+system's own. **Test it where the user does not see it**: `--unseen` on Windows; on Linux
+`desktop/hidden_desktop.sh` starts a desktop on no screen (and photographs it), with
+`CADKIT_DESKTOP_HOME` / `CADKIT_DESKTOP_PORT` set so that the user's own viewer is let be.
 
 **What a project can hand it** (keywords of `show()` / `cadkit.web.export()`):
 `boards=` its `cadkit.board_geom.Boards`, and every circuit board gets real part models

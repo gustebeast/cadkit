@@ -2,7 +2,7 @@
 //! window's client area. Unlike the GDI paths (BitBlt of the screen DC, PrintWindow) this sees every kind of
 //! swapchain, and it is HDR-aware: scRGB float frames are scaled back by the SDR white level (calibrated on
 //! an opaque pure-green page element) and sRGB-encoded. The window must not be covered by another window.
-use crate::cap::{client_size, client_to_screen};
+use super::cap::{client_size, client_to_screen};
 use std::cell::RefCell;
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
@@ -41,8 +41,8 @@ pub(crate) fn srgb(v: f32) -> u8 {
 }
 
 pub fn init(h: isize) -> Result<String, String> {
-    if crate::wgc::wanted() {
-        return crate::wgc::init(h);
+    if super::wgc::wanted() {
+        return super::wgc::init(h);
     }
     let (w, hh) = client_size(h);
     let (sx, sy) = client_to_screen(h, 0, 0);
@@ -76,8 +76,8 @@ pub fn init(h: isize) -> Result<String, String> {
 
 /// `green`: client rect of an opaque rgb(0,255,0) element, used to calibrate the SDR white level on HDR desktops.
 pub fn capture(h: isize, green: Option<[f64; 4]>) -> Result<(u32, u32, Vec<u8>), String> {
-    if crate::wgc::wanted() {
-        return crate::wgc::capture(h, green);
+    if super::wgc::wanted() {
+        return super::wgc::capture(h, green);
     }
     let (w, hh) = client_size(h);
     let (sx, sy) = client_to_screen(h, 0, 0);
@@ -160,8 +160,8 @@ pub fn capture(h: isize, green: Option<[f64; 4]>) -> Result<(u32, u32, Vec<u8>),
 
 /// (SDR white level in scRGB units, desktop is HDR)
 pub fn scale() -> (f32, bool) {
-    if crate::wgc::wanted() {
-        return crate::wgc::scale();
+    if super::wgc::wanted() {
+        return super::wgc::scale();
     }
     DDA.with(|c| c.borrow().as_ref().map(|d| (d.scale, d.float)).unwrap_or((1.0, false)))
 }

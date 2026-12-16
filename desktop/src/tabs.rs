@@ -39,8 +39,14 @@ pub fn model_dir(dir: &str) -> Result<PathBuf, String> {
     Ok(p)
 }
 
+/// A folder's path as two ways of writing it are compared: Windows makes no difference of case.
+pub fn norm(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if cfg!(windows) { s.to_lowercase() } else { s.to_string() }
+}
+
 pub fn same(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    norm(a) == norm(b)
 }
 
 /// A PROJECT'S OWN ORIGIN. The page keeps its view (camera, hidden parts, section) in the browser's
@@ -48,7 +54,7 @@ pub fn same(a: &Path, b: &Path) -> bool {
 /// folder's path, the same in every run. Two projects never share a saved view; one project always finds its own.
 pub fn key(dir: &Path) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
-    for b in dir.to_string_lossy().to_lowercase().bytes() {
+    for b in norm(dir).bytes() {
         h = (h ^ b as u64).wrapping_mul(0x100000001b3);
     }
     format!("p{h:016x}")

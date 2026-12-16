@@ -4,8 +4,8 @@
 //! and turned into sRGB bytes exactly as dda.rs does. Each capture waits (up to 0.4 s) for a frame composed
 //! after it was asked for: frames come only when the window changes, and a stale one once read the white level
 //! off a frame from before the green calibration square was drawn (3x too bright), the SDR white level calibrated on the same green element.
-use crate::cap::{client_size, client_to_screen};
-use crate::dda::{half, srgb};
+use super::cap::{client_size, client_to_screen};
+use super::dda::{half, srgb};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 use windows::Graphics::Capture::{Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};

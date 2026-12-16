@@ -576,11 +576,18 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "dlss_wgpu",
+ "gdkwayland-sys",
  "glam",
+ "gtk",
+ "libc",
  "png",
  "pollster",
+ "raw-window-handle",
  "serde_json",
  "uuid",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "wgpu",
  "windows",
  "windows-sys 0.59.0",
@@ -944,6 +951,20 @@ dependencies = [
  "gobject-sys",
  "libc",
  "pango-sys",
+ "pkg-config",
+ "system-deps",
+]
+
+[[package]]
+name = "gdkwayland-sys"
+version = "0.18.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "140071d506d223f7572b9f09b5e155afbd77428cd5cc7af8f2694c41d98dfe69"
+dependencies = [
+ "gdk-sys",
+ "glib-sys",
+ "gobject-sys",
+ "libc",
  "pkg-config",
  "system-deps",
 ]
