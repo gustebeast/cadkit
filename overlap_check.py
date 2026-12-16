@@ -221,11 +221,17 @@ def _cache_save(path, old, fresh, run):
             os.remove(tmp)
 
 
+# WORKERS ARE STARTED FRESH ON EVERY SYSTEM. Linux would fork: the child then has this process's
+# locks as they stood and none of the threads (OCCT's, numpy's) that would release them, and it
+# waited for one forever, at no CPU, with nothing said (2026-12-15: 13 pairs, 8 workers, no end).
+_FRESH = mp.get_context("spawn")
+
+
 @contextlib.contextmanager
 def _detached_main():
     """Stop spawned workers from re-importing the CALLER's ``__main__``.
 
-    Windows uses spawn, and spawn's bootstrap re-imports the parent's main module
+    Spawn's bootstrap re-imports the parent's main module
     (as ``__mp_main__``) purely to resolve pickled references. This engine never
     needs it: the pool's initializer and task function both live in THIS module,
     which the workers import by name. But if the caller's ``__main__`` is the
@@ -309,7 +315,7 @@ def _scan(components, jobs, min_vol=None, cache=None):
             import concurrent.futures as _cf
             computed, lost = [], 0
             with _detached_main(), _cf.ProcessPoolExecutor(
-                    jobs, mp_context=mp.get_context(),
+                    jobs, mp_context=_FRESH,
                     initializer=_worker_load, initargs=(path, eps)) as ex:
                 futs = {ex.submit(_pair_vol, ij): ij for ij in todo}
                 orphans = []
@@ -326,7 +332,7 @@ def _scan(components, jobs, min_vol=None, cache=None):
             while orphans:
                 print(f"  !! a worker died; isolating the cause over {len(orphans)} pair(s), serially")
                 with _detached_main(), _cf.ProcessPoolExecutor(
-                        1, mp_context=mp.get_context(),
+                        1, mp_context=_FRESH,
                         initializer=_worker_load, initargs=(path, eps)) as ex:
                     while orphans:
                         i, j = orphans.pop(0)
