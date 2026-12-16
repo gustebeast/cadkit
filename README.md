@@ -61,8 +61,6 @@ cadkit/
     desktop.py         `py -3.12 -m cadkit.web.desktop`: the same page as a path traced window
     boards.py parts.py real part models on circuit boards
     finishes.py        what bought parts are made of: steel, brass, rubber...
-    trace.py           the ray traced lighting level: pictures from a background Blender
-    trace_blender.py   ... and the half of it that runs inside Blender
     viewer/index.html  the page (three.js); export(page=True) publishes it with a model
   tools/
     agent_sync.py    dev-only multi-agent git-worktree coordination CLI (run as a script)
@@ -70,8 +68,7 @@ cadkit/
 
 Everything depends only on CadQuery/OCP and the standard library. The viewer needs a
 browser and nothing installed; `show()` never raises, so viewer trouble can't break a
-build. Its ray traced lighting level alone wants Blender on the machine, and is simply
-not offered without one.
+build. Ray tracing is the desktop window's alone (`cadkit/web/desktop.py`).
 
 ## Use
 

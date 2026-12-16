@@ -212,7 +212,6 @@
   import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
   import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
   import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-  import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
   import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 
   THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -762,7 +761,7 @@
   }
   function disposeModel() {
     if (!M.root) return;
-    clearSelection(); clearMeasure(); rtDrop(); M.span = 0;
+    clearSelection(); clearMeasure(); M.span = 0;
     scene.remove(M.root);
     for (const b of M.batches) { b.pickGeo.disposeBoundsTree(); b.pickGeo.dispose(); b.drawGeo.dispose();
                                  if (b.tint) b.tint.geometry.dispose(); }
@@ -1672,13 +1671,13 @@
   // the deck lets light into the mechanism and an isolated part gets the whole map to
   // itself. Occlusion is screen-space, so it follows by nature. Both cost frame time,
   // and the page gives them up, one level at a time, if it cannot hold 60 fps.
-  const LIGHT = ['plain', 'shadows', 'shadows + occlusion', 'ray traced'];
+  // RAY TRACING IS THE DESKTOP APP'S ALONE (user, 2026-12-15): its fourth level is the shell's
+  // own path tracer; in a browser the page has these three.
+  const LIGHT = ['plain', 'shadows', 'shadows + occlusion'], LEVELS = LIGHT.length + (NATIVE ? 1 : 0);
   let quality = 2, autoQuality = true, composer = null, gtao = null;
-  let lightDirty = true, lastSig = 0, slowFor = 0, settledAt = Infinity, traced = false;
+  let lightDirty = true, lastSig = 0, slowFor = 0, settledAt = Infinity;
   function setQuality(q, manual = false) {
-    quality = (q + LIGHT.length) % LIGHT.length;
-    // (in the desktop app the top level is the shell's own path tracer)
-    if (quality === 3 && !NATIVE && !rt.ok) quality = manual ? 0 : 2;   // no tracer behind this page
+    quality = (q + LEVELS) % LEVELS;
     if (NATIVE) {                                                // the page draws the picture itself, or the shell does
       const own = quality < 3;
       scene.background = own ? BACKDROP : null;
@@ -1716,8 +1715,6 @@
       composer.addPass(new OutputPass());
     }
     lightDirty = true; slowFor = 0;
-    if (quality === 3) fetchJSON('trace.json?warm=1');           // have it ready
-    else { rtDrop(); traced = false; }                           // a traced picture belongs to its level
     fpsLine();                                                   // said now, not at the next second
     if (gfx.open) gfxDraw();
   }
@@ -1768,9 +1765,8 @@
       opts.map(([v, t, why]) => `<option value="${v}"${String(v) === String(val) ? ' selected' : ''}` +
                                 (why ? ` disabled title="${escH(why)}"` : '') + `>${t}${why ? ' — ' + escH(whyShort(why)) : ''}</option>`).join('') +
       '</select></div>' + (note ? `<div class="gnote">${note}</div>` : ''));
-    // lighting: the browser's own levels anywhere; the top one is a tracer, the shell's or the server's
-    const traceWhy = NATIVE || rt.ok ? '' : "ray tracing needs the desktop app (or cadkit's local server): there is no tracer behind this page";
-    row('lighting', 'light', [...LIGHT.slice(0, 3).map((t, k) => [k, t, '']), [3, NATIVE ? 'path traced' : LIGHT[3], traceWhy]], quality,
+    // lighting: the browser's own levels anywhere; the top one is the desktop app's path tracer
+    row('lighting', 'light', [...LIGHT.map((t, k) => [k, t, '']), [3, 'path traced', NATIVE ? '' : 'only in the desktop app']], quality,
         NATIVE && quality < 3 ? 'drawn by the page, as in a browser: the path tracer rests' : '');
     // the printed look: appearance only, on every lighting level
     row('layer lines', 'layers', [[0, 'off', ''], [1, 'on', '']], layersOn ? 1 : 0);
@@ -1809,158 +1805,6 @@
     if (open) { gfxDraw(); if (NATIVE) window.ipc.postMessage(JSON.stringify({ t: 'gfx' })); }
   }
 
-  // ── ray tracing ──────────────────────────────────────────────────────────────────
-  // The top level, and never chosen for you. THE DRAWN PICTURE STAYS ON SCREEN, quick
-  // and live, exactly as 'shadows + occlusion' draws it (user, 2026-10-09). When the
-  // view has come to rest, ONE ray traced picture of exactly what is shown is swapped
-  // in: light that bounces between parts, soft shadows, reflections of the model in its
-  // own glossy parts. Any movement puts the drawn picture straight back.
-  //
-  // THE PAGE DOES NOT TRACE IT. A browser cannot reach a card's ray-tracing hardware,
-  // and a tracer written in a shader took seconds a picture. The server this page
-  // comes from keeps a renderer that can (cadkit/web/trace.py) with the model loaded;
-  // the page sends what it shows, camera, hidden parts, the rig's pose, and gets a
-  // picture back in a fraction of a second. So the level exists only on a page served
-  // from the machine that built the model, and only if that machine has the renderer:
-  // a published page does not offer it. It traces what is SHOWN, not a section cut:
-  // with a cut on, the page stays with the drawn picture.
-  // TWO PICTURES A VIEW: a quick one, few samples at two thirds of the size, denoised,
-  // which is nearly the finished thing and is there in a quarter of a second; then the
-  // full one over it. (A view crowded with small parts costs several times an open one
-  // per sample: every ray there bounces.)
-  //
-  // WHILE A PICTURE IS BEING TRACED THE PAGE STOPS DRAWING. The drawn picture is already
-  // on screen and nothing in it is changing; redrawing it hundreds of times a second
-  // takes the very card the tracer is waiting for, and doubled the wait.
-  const RT_FIRST = 12, RT_FIRST_SCALE = 2 / 3, RT_SAMPLES = 96;
-  let woke = 3;                                    // frames still owed to something the user did
-  for (const ev of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'resize'])
-    addEventListener(ev, () => { woke = 3; }, { capture: true, passive: true });
-  const rt = { ok: null, cam: new THREE.Matrix4(), size: '', want: 0, shown: false,
-               asking: 0, ms: 0, n: 0, quad: null, error: '', prev: new THREE.Matrix4(), goal: null, asked: -1, far: 1, idle: false, rest: 0, fresh: 0 };
-  async function rtLoad() {                        // is there a tracer behind this page?
-    if (rt.ok !== null) return;
-    const r = await fetchJSON('trace.json?t=' + Date.now());
-    rt.ok = !!(r && r.available);
-  }
-  function rtDrop() { rt.want++; rt.shown = false; rt.goal = null; }
-  async function rtAsk(samples = RT_FIRST) {
-    const want = rt.want, poses = {};
-    const pr = renderer.getPixelRatio() * (samples < RT_SAMPLES ? RT_FIRST_SCALE : 1);
-    for (const n in nodes) poses[n] = nodes[n].matrixWorld.toArray();
-    const view = { w: Math.round(innerWidth * pr), h: Math.round(innerHeight * pr), samples,
-                   cam: rt.cam.toArray(), fov: camera.fov, near: camera.near, far: camera.far,
-                   hidden: M.list.filter(p => p.hidden).map(p => p.name), poses,
-                   sun: KEY_DIR.toArray(), sun_strength: key.intensity,
-                   bg: scene.background.clone().convertLinearToSRGB().toArray() };
-    const t0 = performance.now();
-    rt.asking++; fpsLine();
-    try {
-      const r = await fetch('trace', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                       body: JSON.stringify(view) });
-      if (r.status === 200) {
-        const bmp = await createImageBitmap(await r.blob(), { imageOrientation: 'flipY' });
-        if (want !== rt.want) bmp.close();           // the view moved on meanwhile
-        else {
-          if (!rt.quad) rt.quad = new FullScreenQuad(new THREE.MeshBasicMaterial(
-            { toneMapped: false, depthTest: false, depthWrite: false }));
-          const m = rt.quad.material;
-          if (m.map) { m.map.image.close(); m.map.dispose(); }
-          m.map = new THREE.Texture(bmp);
-          m.map.colorSpace = THREE.SRGBColorSpace; m.map.generateMipmaps = false;
-          m.map.minFilter = m.map.magFilter = THREE.LinearFilter;
-          m.map.needsUpdate = true; m.needsUpdate = true;
-          rt.shown = true; rt.ms = performance.now() - t0; rt.n = samples; rt.error = ''; rt.fresh = 3;
-          if (samples < RT_SAMPLES) rtAsk(RT_SAMPLES);
-        }
-      } else if (r.status !== 204) { rt.error = r.statusText || 'failed'; console.warn('ray tracing:', rt.error); }
-    } catch (e) { rt.error = 'failed'; console.warn(e); }
-    rt.asking--; fpsLine();
-  }
-  // THE VIEW GLIDES TO A STOP after a drag, ever more slowly, and takes a second or two
-  // to stand exactly still, long after the eye has it as stopped. Waiting for that is
-  // waiting for nothing (user, 2026-10-09: err on the side of speed; a picture the view
-  // has left is simply dropped). So as soon as the glide is slow, WHERE IT WILL END is
-  // worked out, the picture is asked for THERE at once, and the glide is finished by
-  // this code, quickly, while the picture is on its way.
-  const RT_SLOW = 1e-2;                            // a frame's movement, as a share of the view
-  function rtSame(a, b, tol = 1e-6) {
-    const x = a.elements, y = b.elements;
-    for (let i = 0; i < 15; i++) if (Math.abs(x[i] - y[i]) > (i < 12 ? tol : tol * rt.far)) return false;
-    return true;
-  }
-  // the pose a picture should be of, or null while the view is really moving
-  function rtPose() {
-    const g = rt.goal;
-    rt.far = camera.position.distanceTo(controls.target) || 1;
-    if (g) {
-      if (down || camera.position.distanceTo(g.at) > 1e-6 * rt.far) rt.goal = null;   // taken back in hand
-      else {
-        camera.position.lerp(g.pos, 0.35); controls.target.lerp(g.tgt, 0.35);
-        if (camera.position.distanceTo(g.pos) < 1e-4 * rt.far) {
-          camera.position.copy(g.pos); controls.target.copy(g.tgt); rt.goal = null;
-          controls.update(); camera.updateMatrixWorld();
-          rt.prev.copy(camera.matrixWorld);
-          return camera.matrixWorld;                                   // arrived: g.mat, to rounding
-        }
-        camera.lookAt(controls.target); camera.updateMatrixWorld();
-        g.at.copy(camera.position); rt.prev.copy(camera.matrixWorld);
-        return g.mat;
-      }
-    }
-    const a = camera.matrixWorld.elements, p = rt.prev.elements;
-    let m = 0;
-    for (let i = 0; i < 15; i++) m = Math.max(m, Math.abs(a[i] - p[i]) / (i < 12 ? 1 : rt.far));
-    rt.prev.copy(camera.matrixWorld);
-    if (m < 1e-7) return camera.matrixWorld;                 // still, to rounding
-    if (down || m >= RT_SLOW) return null;
-    // the end of the glide: what the controls would do with the rest of it in one step
-    const at = camera.position.clone(), tgt = controls.target.clone();
-    controls.enableDamping = false; controls.update(); controls.enableDamping = true;
-    camera.updateMatrixWorld();
-    rt.goal = { pos: camera.position.clone(), tgt: controls.target.clone(), mat: camera.matrixWorld.clone(), at };
-    camera.position.copy(at); controls.target.copy(tgt);
-    camera.lookAt(tgt); camera.updateMatrixWorld();
-    rt.prev.copy(camera.matrixWorld);
-    return rt.goal.mat;
-  }
-  // true when this frame shows the traced picture (so the drawn one must NOT be drawn over it)
-  function rtFrame(changed) {
-    rt.idle = false;
-    if (quality !== 3 || !rt.ok || sec.on || !M.parts) return false;
-    const pose = rtPose(), size = innerWidth + 'x' + innerHeight;
-    if (changed || !pose || size !== rt.size || !rtSame(pose, rt.cam)) {
-      const was = rt.shown;
-      rt.shown = false; rt.want++; rt.size = size; rt.rest = 0;
-      if (pose) rt.cam.copy(pose); else rt.cam.identity();
-      if (was) fpsLine();
-    }
-    // asked for as soon as there is a pose and nothing else is changing (the rig eases)
-    if (pose && !changed && rt.asked !== rt.want) { rt.asked = rt.want; rtAsk(); }
-    const quiet = !changed && woke <= 0;
-    if (!rt.shown || rt.goal || !rtSame(camera.matrixWorld, rt.cam)) {
-      // at rest, the drawn picture up, a traced one on its way: leave the card to it
-      rt.idle = quiet && !rt.goal && !!pose && rt.asking > 0 && ++rt.rest > 3;
-      return false;
-    }
-    if (quiet && rt.fresh <= 0) return true;                 // it is on screen already
-    rt.fresh--;
-    rt.quad.render(renderer);
-    rtOverlays();
-    return true;
-  }
-  // the selection tint and the measure marks, over the traced picture
-  function rtOverlays() {
-    const off = [];
-    for (const b of M.batches) if (b.draw.visible) { b.draw.visible = false; off.push(b.draw); }
-    for (const p of M.list) if (p.mesh && p.mesh.visible) { p.mesh.visible = false; off.push(p.mesh); }
-    const bg = scene.background, ac = renderer.autoClear;
-    scene.background = null; renderer.autoClear = false;
-    renderer.clearDepth();
-    renderer.render(scene, camera);
-    scene.background = bg; renderer.autoClear = ac;
-    for (const o of off) o.visible = true;
-  }
   function fitShadow() {
     const box = new THREE.Box3();
     for (const p of M.list) if (!p.hidden) box.union(p.box || (p.box = partBox(p, new THREE.Box3())));
@@ -1984,7 +1828,7 @@
   }
   // ── what the shell is told, and the marks drawn over its picture ─────────────────
   // Everything that defines the picture goes to the shell in ONE message a frame, and
-  // only what has changed since the last: the camera as the tracer's server takes it
+  // only what has changed since the last: the camera
   // (matrixWorld, fov, near, far) with the size this page projects onto, in device
   // pixels; the hidden parts and the selected ones, by name; the pose of each part the
   // rig has moved; the section plane in the CAD frame ([nx, ny, nz, c], kept where
@@ -2098,24 +1942,19 @@
   function drawFrame() {
     if (NATIVE && quality === 3) return nativeFrame();
     if (NATIVE && M.parts) nativeState();                // (the shell is told it rests, and keeps up with the view)
-    let changed = false;
     if (quality >= 1 && M.parts) {
       const sig = rigSignature();
-      changed = lightDirty || sig !== lastSig;
       if (lightDirty) fitShadow();
-      if (changed) renderer.shadowMap.needsUpdate = true;
+      if (lightDirty || sig !== lastSig) renderer.shadowMap.needsUpdate = true;
       lastSig = sig; lightDirty = false;
     }
-    traced = rtFrame(changed);
-    if (woke > 0) woke--;
-    if (traced || rt.idle) return;
     if (quality >= 2) composer.render(); else renderer.render(scene, camera);
   }
   // called once a second with the measured rate
   function govern(fps, now) {
     if (!autoQuality || NATIVE || quality === 0 || document.hidden || now < settledAt) { slowFor = 0; return; }
     if (fps >= 57) { slowFor = 0; return; }
-    if (++slowFor >= 2) setQuality(Math.min(quality, 3) - 1);
+    if (++slowFor >= 2) setQuality(quality - 1);
   }
   $('bGfx').onclick = () => gfxToggle();
   $('gfxPanel').addEventListener('change', e => {
@@ -2425,7 +2264,6 @@
     tabsInit();
     try {
       await load(true);
-      await rtLoad();
       restoreState();
       $('loading').style.opacity = '0';
       setTimeout(() => $('loading').remove(), 400);
@@ -2439,14 +2277,10 @@
   let last = performance.now(), fpsT = last, fpsN = 0, stalled = false;
   const fpsEl = $('fps');
   let fpsNow = 0;
-  function fpsLine() {                                  // also said at once when tracing starts or ends
+  function fpsLine() {
     if (NATIVE && quality === 3) { nativeLine(); return; }
-    fpsEl.textContent = quality === 3 && (traced || rt.shown)
-        ? 'ray traced · ' + rt.n + ' samples in ' + (rt.ms / 1000).toFixed(2) + ' s'
-        : Math.round(fpsNow) + ' fps · ' + renderer.info.render.calls + ' draws · ' +
-          Math.round(renderer.info.render.triangles / 1000) + 'k tris · ' + LIGHT[quality] +
-          (quality !== 3 ? '' : sec.on ? ' (not with a section cut)' : rt.asking ? ' (tracing…)'
-           : rt.error ? ' (' + rt.error + ')' : ' (when still)');
+    fpsEl.textContent = Math.round(fpsNow) + ' fps · ' + renderer.info.render.calls + ' draws · ' +
+          Math.round(renderer.info.render.triangles / 1000) + 'k tris · ' + LIGHT[quality];
   }
   // THE MODEL'S AXES, top right: +X, +Y, +Z as arms with their letters, the minus ends
   // faint, turned as the camera is. In CAD's frame (Z up), which the root node lays
@@ -2475,8 +2309,7 @@
     if (++fpsN && now - fpsT >= 1000) {
       const fps = fpsNow = fpsN * 1000 / (now - fpsT);
       fpsLine();
-      // a second spent tracing says nothing about how fast this device DRAWS
-      if (stalled || traced) stalled = false; else govern(fps, now);
+      if (stalled) stalled = false; else govern(fps, now);
       fpsT = now; fpsN = 0;
     }
     applyRig(dt);
@@ -2494,9 +2327,9 @@
     requestAnimationFrame(tick);
   }
   // for poking at it from the console (and for the checks that drive the page)
-  window.viewer = { rt, renderer, scene, camera, controls, sec, setSection, undo, viewFrom, setQuality, get quality() { return quality; }, key, THREE,
+  window.viewer = { renderer, scene, camera, controls, sec, setSection, undo, viewFrom, setQuality, get quality() { return quality; }, key, THREE,
                     frame() { controls.update(); lightDirty = true; renderer.info.reset(); drawFrame(); },
-                    draw() { renderer.info.reset(); drawFrame(); return traced; }, M, meas, pickAt, snapAt, setHidden, setMode,
+                    draw() { renderer.info.reset(); drawFrame(); }, M, meas, pickAt, snapAt, setHidden, setMode,
                     measureClick, between, showAll, get selection() { return selection; },
                     select(names) { selection = names.flatMap(n => M.byName.has(n) ? M.units.get(M.byName.get(n).unit) : []); drawSelection(); },
                     selAction, loadGeo, toPx, NATIVE, native: nat, gfx };

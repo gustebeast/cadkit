@@ -8,8 +8,8 @@ ONE WINDOW, A TAB A PROJECT. The app (`cadkit/desktop`, Rust on wgpu: the card's
 ray-tracing hardware through DirectX 12 or Vulkan) shows THE SAME PAGE the browser does
 (`viewer/index.html`: every control, the parts list, the measure tool, the rig), laid
 see-through over a path tracer that draws the picture. While anything moves the picture
-is a few samples a pixel, denoised; at rest it gathers to the quality of the ray traced
-lighting level's (Blender's) in a second or two, and then the card does nothing.
+is a few samples a pixel, denoised; at rest it gathers to a finished picture in a
+second or two, and then the card does nothing.
 
 IT STANDS ON ITS OWN. The page is built into the program and the model is read from
 the project's folder: no server, and no Python once it is installed. Start it from the

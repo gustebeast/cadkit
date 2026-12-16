@@ -127,7 +127,7 @@
     return { box, r };
   }
 
-  async function quality(tag, eye, target, prefixes, blender = true) {
+  async function quality(tag, eye, target, prefixes) {
     v.showAll();
     v.setHidden(M.list.filter(p => prefixes.some(x => p.name.startsWith(x))), true);
     v.camera.position.set(eye[0], eye[2], -eye[1]);               // CAD (Z up) -> the page (Y up)
@@ -139,7 +139,7 @@
     for (const p of M.list) if (p.mesh) poses[p.name] = new THREE.Matrix4().multiplyMatrices(M.parts.matrixWorld, p.mesh.matrix).toArray();
     const req = { w: 1920, h: 1200, samples: 256, cam: v.camera.matrixWorld.toArray(), fov: v.camera.fov, near: v.camera.near, far: v.camera.far,
                   hidden: M.list.filter(p => p.hidden).map(p => p.name), poses, ...v.native.env };
-    log(`[quality ${tag}] eye ${eye} target ${target} (CAD), ${req.hidden.length} hidden, ${Object.keys(poses).length} posed: ` + await call('Tquality', { name: tag, req, blender }));
+    log(`[quality ${tag}] eye ${eye} target ${target} (CAD), ${req.hidden.length} hidden, ${Object.keys(poses).length} posed: ` + await call('Tquality', { name: tag, req }));
   }
 
   // ── the parts of the selftest (desk.exe --selftest=keys,rows runs those alone) ───────────────────────────
@@ -777,12 +777,10 @@
     if (want('hand') || only.includes('hand1')) await realcam(2);
     if (want('hand')) { await realcam(2, ['q']); await realcam(2, ['1', 'q']); await realcam(2, ['1'], true); }
     if (only.includes('handloop')) for (let i = 0; i < 3; i++) { await realcam(2); await realcam(2, ['1', 'q']); }
-    // ── quality: the two fixed views, native against the page's Blender tracer
+    // ── quality: the two fixed views, traced off screen at a fixed size
     if (want('quality') || only.includes('native')) {
-      const blender = !only.includes('native');
-      if (blender) await fetch('trace.json?warm=1');
-      await quality('A', [300, -700, 500], [-330, -40, 0], [], blender);
-      await quality('B', [-260.1, -240, 208.55], [-387, -28, -67], ['top_plate', 'fret_', 'pickup', 'ui_', 'wire_fret_led', 'wire_pickup', 'wire_ui'], blender);
+      await quality('A', [300, -700, 500], [-330, -40, 0], []);
+      await quality('B', [-260.1, -240, 208.55], [-387, -28, -67], ['top_plate', 'fret_', 'pickup', 'ui_', 'wire_fret_led', 'wire_pickup', 'wire_ui']);
     }
     log('selftest finished');
     post({ t: 'Tdone' });

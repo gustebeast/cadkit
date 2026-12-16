@@ -194,11 +194,10 @@ fn answer(code: u16, kind: &str, body: Vec<u8>) -> Response<Cow<'static, [u8]>> 
 
 /// What cadkit.web.view's server answers, answered from here: the page (the one built into this program,
 /// or `page`, a file, for working on the page itself), the model folder's files as they are on disk now,
-/// and the three small questions the page asks its server.
+/// and the two small questions the page asks its server.
 pub fn respond(dir: &Path, page: Option<&Path>, req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let name = req.uri().path().trim_start_matches('/');
     if req.method() != "GET" {
-        // (the one thing the page posts is a view for cadkit's Blender tracer: there is none here)
         return answer(404, "text/plain; charset=utf-8", b"not here".to_vec());
     }
     match name {
@@ -212,7 +211,6 @@ pub fn respond(dir: &Path, page: Option<&Path>, req: &Request<Vec<u8>>) -> Respo
         // when the page was last edited: the built-in one never is; a file's reloads itself as from the server
         "page.json" => answer(200, kind(name), json!({"t": page.and_then(mtime_ns).map(|n| n as f64).unwrap_or(0.0)}).to_string().into_bytes()),
         "where.json" => answer(200, kind(name), json!({"dir": dir.to_string_lossy(), "page": page.map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "built in".into())}).to_string().into_bytes()),
-        "trace.json" => answer(200, kind(name), b"{\"available\": false}".to_vec()),
         _ => {
             // a file of the model folder, and of nowhere else
             let rel = Path::new(name);

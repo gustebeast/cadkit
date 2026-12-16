@@ -44,7 +44,6 @@ import urllib.parse
 import urllib.request
 
 from .export import PAGE, export, rig_names, step_parts
-from .trace import Tracer
 
 # ONE SERVER, ONE PORT, for every project and worktree on this machine. Each project is
 # a PATH under it (/p/<key>/), not a port of its own. CADKIT_VIEW_PORT moves it (checks).
@@ -208,7 +207,6 @@ class _Projects:
 class _Handler(http.server.BaseHTTPRequestHandler):
     projects = None             # set by serve()
     pinned = None               # serve(model_dir): that one model at the root, as a published site has it
-    tracers = {}                # model folder -> the ray tracer behind the page's top lighting level
     dev_page = None             # /dev/...: the page from this file instead (work on the page itself)
     protocol_version = "HTTP/1.0"
 
@@ -243,12 +241,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         not answered: only /open, /dev and /quit change anything, and only these ask."""
         site = self.headers.get("Sec-Fetch-Site")
         return site in (None, "none", "same-origin") and (self.headers.get("Origin") is None or site == "same-origin")
-
-    def _tracer(self, folder):
-        t = self.tracers.get(folder)
-        if t is None:
-            t = self.tracers[folder] = Tracer(folder)
-        return t
 
     def _where(self, path):
         """(model folder or None, the name asked for there, the page file) of a path."""
@@ -309,35 +301,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if name == "where.json":            # which project this address is showing
             return self._json({"dir": str(folder), "page": str(page), "proto": PROTO,
                                "page_t": page.stat().st_mtime_ns, "pid": os.getpid(), "pinned": folder == self.pinned})
-        if name == "trace.json":            # can this server ray trace? (?warm: get ready)
-            t = self._tracer(folder)
-            if t.available and "warm" in query:
-                t.warm()
-            return self._json({"available": t.available})
         if name in MODEL_FILES:
             return self._file(folder / name, "model/gltf-binary" if name.endswith(".glb") else "application/json")
         self.send_error(404)
 
     do_HEAD = do_GET
-
-    def do_POST(self):
-        # ONE THING IS POSTED: a view to ray trace. Only as JSON, which another site's
-        # page cannot send here without asking first, and nothing in it names a file.
-        folder, name, _ = self._where(self.path.split("?", 1)[0])
-        if name != "trace" or folder is None or not self._tracer(folder).available \
-                or self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
-            return self.send_error(404)
-        try:
-            n = int(self.headers.get("Content-Length", 0))
-            if not 0 < n < 4_000_000:
-                return self.send_error(400)
-            body = self._tracer(folder).picture(json.loads(self.rfile.read(n)))
-        except Exception as e:
-            return self.send_error(503, "ray tracing failed: %s" % str(e)[:200])
-        if body is None:                    # overtaken by a newer view
-            self.send_response(204)
-            return self.end_headers()
-        self._send(200, "image/jpeg", body)
 
     def log_message(self, fmt, *args):
         pass

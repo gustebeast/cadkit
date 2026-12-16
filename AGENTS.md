@@ -138,18 +138,9 @@ py -3.12 -m cadkit.web.view
 ctrl+z / ctrl+y undo and redo those; `p` the parts list, `c` a section cut, `m` MEASURE.
 Measure reads the CAD kernel's own numbers — distance, angle, radius, between corners,
 edges, axes and faces — not triangles, so what it says is the model's figure. `l` steps
-the lighting (plain / shadows / shadows + occlusion / ray traced). The first three are
-drawn every frame, and the page steps down by itself on a device that cannot hold
-60 fps. RAY TRACED is never chosen for you: the drawn picture stays on screen, quick
-and live, and once the view is still ONE traced picture of exactly what is shown is
-swapped in (bounced light, soft shadows, reflections); any movement puts the drawn one
-straight back. The page does not trace it: a browser cannot reach a card's ray-tracing
-hardware. The local server keeps a Blender running in the background with the model
-loaded (`cadkit/web/trace.py`; Cycles on the card, denoised there) and answers in about
-half a second. So the level is offered only on the page served from the machine that
-built the model, and only if Blender is found there (`CADKIT_BLENDER`, the PATH, or the
-usual install folders); a published page has the three drawn levels. It pauses while a
-section cut is on.
+the lighting (plain / shadows / shadows + occlusion): drawn every frame, and the page steps
+down by itself on a device that cannot hold 60 fps. RAY TRACING IS THE DESKTOP APP'S ALONE:
+a browser cannot reach a card's ray-tracing hardware, so the page only says where to get it.
 
 **The same viewer as a desktop window, path traced throughout:**
 `py -3.12 -m cadkit.web.desktop` (Windows). It shows the SAME page, see-through, over a
@@ -159,15 +150,14 @@ lists on the model as ever, and tells the tracer the camera, what is hidden, sel
 posed and cut) and draws the model itself only in a browser. So a control added to the
 page works in both, and only what changes THE PICTURE needs a word to the tracer
 (`nativeState()` in the page, the `view` message in `desktop/src/main.rs`). Moving, it is
-a few samples a pixel, denoised; at rest it gathers to the ray traced level's picture
-(it is matched to Blender's, within about 1/255) in well under a second and then stops
-working the card. The program is built on first use with Rust's cargo and kept outside
+a few samples a pixel, denoised; at rest it gathers to a finished picture
+in well under a second and then stops working the card. The program is built on first use with Rust's cargo and kept outside
 the project (`cadkit/web/desktop.py` says where).
 
 **What a project can hand it** (keywords of `show()` / `cadkit.web.export()`):
 `boards=` its `cadkit.board_geom.Boards`, and every circuit board gets real part models
-in place of the footprint boxes (KiCad's library where this machine has it, else parts
-drawn by `cadkit.web.parts`); `materials=` a name → what-it-is-made-of function: a
+in place of the footprint boxes (from KiCad's library: installed, or just the files a
+board uses, fetched once and kept in `~/.cadkit`; else parts drawn by `cadkit.web.parts`); `materials=` a name → what-it-is-made-of function: a
 printed part's filament, whose colour and surface it is then shown in, or a bought part's FINISH
 (`cadkit/web/finishes.py`: steel, polished, brass, gold, rubber, board...), so a bearing
 does not look moulded (component models get their metal from the library's own pin

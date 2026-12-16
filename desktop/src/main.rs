@@ -41,7 +41,7 @@
 //!    hidden:[names], sel:[names],                   whole lists
 //!    poses:{name:[16]},                             matrixWorld of each part the rig has moved (merged)
 //!    clip:[nx,ny,nz,c]|null,                        section plane, CAD frame, kept where n.p + c >= 0
-//!    sun:[3], sun_strength, bg:[3],                 as the Blender tracer's request has them
+//!    sun:[3], sun_strength, bg:[3],                 the page's light and backdrop
 //!    glb:"http://.../assembly.glb?v=..."}           the model file, whenever the page has (re)loaded one
 // (no console window when it is started from the taskbar; see cap::attach_console)
 #![windows_subsystem = "windows"]
@@ -1635,8 +1635,7 @@ impl App {
         self.resume(s.id, &res.to_string());
     }
 
-    /// One view for the quality comparison: the native picture at a fixed size, off screen, and the Blender
-    /// tracer's picture of the same request from the page's server.
+    /// One view for judging the picture: at a fixed size, off screen.
     fn t_quality(&mut self, id: u64, v: &Value) {
         let (name, req) = (v["name"].as_str().unwrap_or("q").to_string(), v["req"].clone());
         let (w, h) = (req["w"].as_u64().unwrap_or(1920) as u32, req["h"].as_u64().unwrap_or(1200) as u32);
@@ -1665,25 +1664,7 @@ impl App {
             g.r.resize(keep.0, keep.1);
         }
         self.touch(false);
-        let (proxy, url) = (self.proxy.clone(), format!("{}trace", self.base()));
-        let body = req.to_string();
-        let blender = v["blender"].as_bool().unwrap_or(true);
-        std::thread::spawn(move || {
-            let t0 = Instant::now();
-            let r = if !blender {
-                "Blender not asked".to_string()
-            } else {
-                match http::request(&url, Some(body.as_bytes()), 300) {
-                    Ok((200, b)) => match std::fs::write(dir.join(format!("{name}_blender.jpg")), &b) {
-                        Ok(_) => format!("Blender {} bytes of JPEG in {:.2} s", b.len(), t0.elapsed().as_secs_f64()),
-                        Err(e) => format!("Blender picture not saved: {e}"),
-                    },
-                    Ok((c, b)) => format!("Blender: HTTP {c} {}", String::from_utf8_lossy(&b[..b.len().min(200)])),
-                    Err(e) => format!("Blender: {e}"),
-                }
-            };
-            let _ = proxy.send_event(Ev::Done(id, json!(format!("{line}; {r}")).to_string()));
-        });
+        self.resume(id, &json!(line).to_string());
     }
 
     /// The folder the page came from, with its slash.

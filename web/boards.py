@@ -21,11 +21,11 @@ draws that footprint: one of its box's top corners is in the solid, or (a board 
 by hand) something stands on the footprint -- a package envelope of another size, a
 side-entry header drawn mated, or a part of its own beside the board (a header, a
 spring-pin header, the contacts one lands on). The model is
-KiCad's file where this machine has it and, placed by KiCad's own rule, it lands on the
+KiCad's file (this machine's library, else that one file fetched: fetch_model) and, placed by KiCad's own rule, it lands on the
 footprint's F.Fab box; where KiCad's library has no file, the part is drawn by
 cadkit.web.parts. What the model replaces is then cut off the board's solid. Anything
 that fails keeps its box, and the run says how many did and why (set WEB_BOARDS_WHY to
-have each named). A machine without KiCad's models gets the drawn parts and boxes.
+have each named). With neither KiCad's models nor a network: the drawn parts and boxes.
 
 A JST HEADER ALSO GETS ITS PLUG. Every XH / PH / ZH header that got a model is shown
 mated: the crimp housing (XHP-n, PHR-n, ZHR-n) seated in it, a part of its own named
@@ -60,7 +60,12 @@ import math
 import os
 import pathlib
 import pickle
+import re
 import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 import numpy as np
 
@@ -89,28 +94,92 @@ def _model_dirs():
     return out, (sorted(cands)[-1] if cands else None)
 
 
-def resolve_model(path, _dirs=[]):
-    """A model path as the footprint writes it -> a file on this machine, or None."""
-    if not _dirs:
-        _dirs.append(_model_dirs())
-    env, default = _dirs[0]
-    p = path
-    if p.startswith("${"):
-        var, _, rest = p[2:].partition("}")
-        base = env.get(var) or default
-        if not base:
-            return None
-        p = base + rest
-    for cand in (p, os.path.splitext(p)[0] + ".step", os.path.splitext(p)[0] + ".stp"):
-        if os.path.isfile(cand) and cand.lower().endswith((".step", ".stp")):
-            return cand
+# ONE MODEL AT A TIME, FROM KICAD ITSELF. The whole library is 3 GB and a project's boards use
+# some tens of its files, so a machine needs none of it installed: a model that is not here is
+# fetched from KiCad's public repository, at a fixed release, and kept for every project
+# (user, 2026-12-15). Only a library file's own name is ever sent.
+MODEL_RELEASE = "10.0.9"
+MODEL_URL = "https://gitlab.com/kicad/libraries/kicad-packages3D/-/raw/%s/%s"
+_LIBRARY_FILE = re.compile(r"[\w.,+()-]+\.3dshapes/[\w.,+()-]+\.(step|stp)", re.I)
+
+
+def model_cache():
+    """Where fetched models are kept: CADKIT_MODEL_CACHE, else ~/.cadkit/kicad-3dmodels/<release>."""
+    env = os.environ.get("CADKIT_MODEL_CACHE")
+    return pathlib.Path(env) if env else pathlib.Path.home() / ".cadkit" / "kicad-3dmodels" / MODEL_RELEASE
+
+
+def fetch_model(rel, _state={"off": False}):
+    """KiCad's model `rel` (<library>.3dshapes/<name>.step) as a file on this machine, fetched
+    if it was not here yet, or None: KiCad has no such file (remembered), or it cannot be had
+    now (said once, not asked again this run). Its server gives some tens of files an hour: told
+    to wait, nothing is asked of it until then, by any run, and the views after that get the
+    rest. CADKIT_MODEL_FETCH=0 never asks."""
+    if not _LIBRARY_FILE.fullmatch(rel):
+        return None
+    to = model_cache() / rel
+    none, wait = to.with_name(to.name + ".none"), model_cache() / "not-before.txt"
+    if to.is_file():
+        return str(to)
+    if none.exists() or _state["off"] or os.environ.get("CADKIT_MODEL_FETCH") == "0":
+        return None
+    try:
+        until = float(wait.read_text())
+    except (OSError, ValueError):
+        until = 0.0
+    if time.time() >= until:
+        try:
+            to.parent.mkdir(parents=True, exist_ok=True)
+            with urllib.request.urlopen(MODEL_URL % (MODEL_RELEASE, urllib.parse.quote(rel)), timeout=20) as r:
+                data = r.read()
+            if not data.lstrip().startswith(b"ISO-10303-21"):
+                raise OSError("what came back is not a STEP file")
+            tmp = to.with_name("%s.%d.tmp" % (to.name, os.getpid()))
+            tmp.write_bytes(data)
+            os.replace(tmp, to)
+            return str(to)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                none.touch()
+                return None
+            if e.code == 429:
+                after = e.headers.get("Retry-After", "")
+                until = time.time() + (int(after) if after.isdigit() else 3600) + 5
+                wait.write_text(str(until))
+            why = str(e)
+        except OSError as e:
+            why = str(e)
+    _state["off"] = True
+    if until > time.time():
+        why = "its server gives so many an hour; the rest come with views after %s" % \
+              time.strftime("%H:%M", time.localtime(until))
+    print("web view: not every KiCad part model is here yet (%s): those parts are drawn or boxes" % why)
     return None
 
 
-def library_models(name, _index={}):
-    """KiCad's own model of the footprint called `name`, as a footprint would name it
-    ([{file, offset, rot, scale}]), or []. For a board whose footprints name no model: one
-    laid out by script from footprints that carry none, or a project's own footprint
+def resolve_model(path, _dirs=[]):
+    """A model path as the footprint writes it -> a file on this machine (the installed
+    library's, else fetched), or None."""
+    if not _dirs:
+        _dirs.append(_model_dirs())
+    env, default = _dirs[0]
+    p, rel = path, None
+    if p.startswith("${"):
+        var, _, rest = p[2:].partition("}")
+        rel = rest.lstrip("/")
+        base = env.get(var) or default
+        p = base + rest if base else ""
+    if p:
+        for cand in (p, os.path.splitext(p)[0] + ".step", os.path.splitext(p)[0] + ".stp"):
+            if os.path.isfile(cand) and cand.lower().endswith((".step", ".stp")):
+                return cand
+    return fetch_model(os.path.splitext(rel)[0] + ".step") if rel else None
+
+
+def library_models(name, lib="", _index={}):
+    """KiCad's own model of the footprint called `name` (of library `lib`), as a footprint
+    would name it ([{file, offset, rot, scale}]), or []. For a board whose footprints name no
+    model: one laid out by script from footprints that carry none, or a project's own footprint
     library. A library footprint and its model share a name, so the name finds it."""
     if not _index:
         _index[""] = None
@@ -118,14 +187,15 @@ def library_models(name, _index={}):
         for base in [default] + list(env.values()):
             for p in glob.glob(os.path.join(base, "*.3dshapes", "*.step")) if base else ():
                 _index.setdefault(os.path.basename(p)[:-len(".step")], p.replace("\\", "/"))
-    p = _index.get(name)
+    p = _index.get(name) or (fetch_model("%s.3dshapes/%s.step" % (lib, name)) if lib else None)
     return [{"file": p, "offset": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0],
              "scale": [1.0, 1.0, 1.0]}] if p else []
 
 
 def _models(f):
     """The models footprint record `f` is shown with: its own, else the library's."""
-    return f.get("models") or library_models(f["fpid"].split(":")[-1])
+    lib, _, name = f["fpid"].rpartition(":")
+    return f.get("models") or library_models(name, lib)
 
 
 def load_model(path):
@@ -627,9 +697,6 @@ def detail(meshed, shape_of, boards, cache_dir=None, log=print):
     import cadquery as cq
     from .export import mesh_shape, _topods
     models_geo = {}
-    if _model_dirs()[1] is None and not _model_dirs()[0]:
-        log("web boards: KiCad's 3D models are not on this machine -- boards keep their boxes")
-        return models_geo
     _keep_in(cache_dir)
     inks = _reference_inks(boards, cache_dir)
     if not inks:
