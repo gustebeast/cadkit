@@ -35,14 +35,31 @@ def _sha(path):
         return None
 
 
-def _tree():
+def _line_ends(data):
+    """`data` as it is, and as a checkout with the other line ends has it."""
+    lf = data.replace(b"\r\n", b"\n")
+    return data, lf, lf.replace(b"\n", b"\r\n")
+
+
+def _same(was, path):
+    """The file still is what was stamped, or differs from it only in its line ends (a board built on Windows
+    is checked on Linux, where git writes the same source with the other ones)."""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return False
+    return was in [hashlib.sha256(d).hexdigest()[:16] for d in _line_ends(data)]
+
+
+def _tree(ends=0):
     h = hashlib.sha256()
     for p in sorted(glob.glob(os.path.join(HERE, "*.py"))):
         if os.path.basename(p).startswith("test_"):
             continue
         h.update(os.path.basename(p).encode())
         with open(p, "rb") as fh:
-            h.update(fh.read())
+            h.update(_line_ends(fh.read())[ends])
     return h.hexdigest()[:16]
 
 
@@ -107,7 +124,8 @@ def check(stem, say=print):
             "trusting a finding on it." % (name, name))
         return "unstamped"
     was, now = rec.get("inputs", {}), inputs(stem)
-    moved = [k for k in now if k in was and was[k][1] != now[k][1]]
+    moved = [k for k in now if k in was and was[k][1] != now[k][1]
+             and not (was[k][1] in (_tree(1), _tree(2)) if k == "pcbflow" else _same(was[k][1], now[k][0]))]
     gone = [k for k in was if k not in now and k != "pcbflow"]
     if not moved and not gone:
         return "current"

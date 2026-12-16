@@ -931,7 +931,7 @@ def _ohms(value):
     # anchored 4k7 form on the "1%", and read as 2k -- so 2k67 and 2k74 were "the same value
     # written two ways" (A11, brain_board R305 / R43). The first token is the value unless
     # it is a bare number with its unit after a space ("4.7 k").
-    tok = re.split(r"[\s/]", raw, 1)[0] if raw else ""
+    tok = re.split(r"[\s/]", raw, maxsplit=1)[0] if raw else ""
     if tok and not (re.fullmatch(r"\d+(?:\.\d+)?", tok) and re.match(r"[RrkKM]", v[len(tok):] or "")):
         v = tok
     m = re.match(r"^(\d+)([RrkKmM])(\d+)$", v)                 # 4k7, 5K1, 0R5
@@ -1195,7 +1195,7 @@ def value_spelling(ctx):
         # the VALUE token and whatever qualifies it ("10k" + "0.1%"): a different rating
         # or tolerance is a different part on purpose, a different spelling of the same
         # number is not
-        token = re.split(r"[\s/]", text, 1)[0]
+        token = re.split(r"[\s/]", text, maxsplit=1)[0]
         qualifier = re.sub(r"\s+", "", text[len(token):].lower())
         key = (kind, fp.GetFPIDAsString().split(":")[-1], "%.4g" % num, qualifier)
         seen[key][token].append(ref)

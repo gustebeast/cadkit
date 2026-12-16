@@ -48,7 +48,7 @@ want("notes regenerated", bs.check(stem, say), "stale", "notes (x.board.json)")
 bs.restamp(stem, "notes")
 want("ECO's own notes write, restamped", bs.check(stem, say), "current")
 real = bs._tree
-bs._tree = lambda: "0" * 16
+bs._tree = lambda *_: "0" * 16
 want("only the tool moved", bs.check(stem, say), "stale", "Only the tool moved")
 bs._tree = real
 raise SystemExit(bad)

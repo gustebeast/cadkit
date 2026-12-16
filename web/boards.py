@@ -109,19 +109,30 @@ def model_cache():
     return pathlib.Path(env) if env else pathlib.Path.home() / ".cadkit" / "kicad-3dmodels" / MODEL_RELEASE
 
 
-def fetch_model(rel, _state={"off": False}):
+# A MODEL THAT HAS NOT COME YET IS NOT A GAP IN THE PROJECT: the part is a plain dark box until it does.
+# (It stopped the whole view, as a footprint nobody has a model of does: no board and no update was shown
+# for the hour KiCad's server said to wait, 2026-12-15.)
+NOT_YET = "its KiCad model has not come yet"
+LATE = set()                     # their names, this run
+NOT_YET_BODY = ("epoxy", (0.012, 0.012, 0.013))
+
+
+def fetch_model(rel, _state={"off": False}, late=LATE):
     """KiCad's model `rel` (<library>.3dshapes/<name>.step) as a file on this machine, fetched
     if it was not here yet, or None: KiCad has no such file (remembered), or it cannot be had
     now (said once, not asked again this run). Its server gives some tens of files an hour: told
     to wait, nothing is asked of it until then, by any run, and the views after that get the
-    rest. CADKIT_MODEL_FETCH=0 never asks."""
+    rest. CADKIT_MODEL_FETCH=0 never asks. `late` keeps the names of those that may yet come."""
     if not _LIBRARY_FILE.fullmatch(rel):
         return None
     to = model_cache() / rel
     none, wait = to.with_name(to.name + ".none"), model_cache() / "not-before.txt"
     if to.is_file():
         return str(to)
-    if none.exists() or _state["off"] or os.environ.get("CADKIT_MODEL_FETCH") == "0":
+    if none.exists():
+        return None
+    late.add(to.stem.lower())
+    if _state["off"] or os.environ.get("CADKIT_MODEL_FETCH") == "0":
         return None
     try:
         until = float(wait.read_text())
@@ -137,10 +148,12 @@ def fetch_model(rel, _state={"off": False}):
             tmp = to.with_name("%s.%d.tmp" % (to.name, os.getpid()))
             tmp.write_bytes(data)
             os.replace(tmp, to)
+            late.discard(to.stem.lower())
             return str(to)
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 none.touch()
+                late.discard(to.stem.lower())
                 return None
             if e.code == 429:
                 after = e.headers.get("Retry-After", "")
@@ -155,6 +168,15 @@ def fetch_model(rel, _state={"off": False}):
               time.strftime("%H:%M", time.localtime(until))
     print("web view: not every KiCad part model is here yet (%s): those parts are drawn or boxes" % why)
     return None
+
+
+def not_yet(f, model=None):
+    """The model footprint record `f` is shown with may still come (fetch_model)."""
+    names = {f["fpid"].split(":")[-1].lower()}
+    if model:
+        base = os.path.basename(model["file"])
+        names |= {os.path.splitext(os.path.basename(x))[0].lower() for x in (base, WP.SAME_BODY.get(base, base))}
+    return bool(names & LATE)
 
 
 def resolve_model(path, _dirs=[]):
@@ -985,7 +1007,8 @@ def detail(meshed, shape_of, boards, cache_dir=None, log=print):
                       if (board, f["ref"]) in getattr(boards, "UNMATED", ()) else f)
                 own = _own_part(fe, h, t, pose, panel, edge, tip)
                 if own is None:
-                    keep("no model in KiCad's library here, none drawn in web_parts", f)
+                    keep(NOT_YET if not_yet(f, model) else
+                         "no model in KiCad's library here, none drawn in web_parts", f)
                     continue
                 own, (lo, hi) = own
                 meshed[solid_name + SEP + f["ref"]] = own
@@ -1035,6 +1058,8 @@ def detail(meshed, shape_of, boards, cache_dir=None, log=print):
             f, why = q[5], q[6]
             name = f["fpid"].split(":")[-1]
             mat = getattr(boards, "BODY_MATERIAL", {}).get(name)
+            if mat is None and why == NOT_YET:
+                mat = NOT_YET_BODY
             if mat is None:
                 continue
             back = f["side"] == "B"
