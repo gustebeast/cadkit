@@ -87,3 +87,11 @@ pub fn activation() -> Option<String> {
     None
 }
 pub fn activated(_: &str) {}
+
+/// (Windows' surface is a float one always, and what it is to be taken for is the driver's to say)
+pub fn can_hdr(_: &Window) -> bool {
+    false
+}
+pub fn dress(_: &Window, _: Option<f32>) -> Result<(), String> {
+    Ok(())
+}

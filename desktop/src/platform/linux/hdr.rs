@@ -6,7 +6,7 @@
 use std::cell::Cell;
 
 /// scRGB's white on a Wayland desktop, nits (the protocol's, from BT.2408).
-const WHITE: f32 = 203.0;
+pub(super) const WHITE: f32 = 203.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Light {
@@ -41,7 +41,7 @@ pub(super) fn changed() -> bool {
 }
 
 /// The screen is in HDR mode. (Its white may be set as bright as it goes: it is then in HDR mode all the same,
-/// with nothing above white, which the settings window says.)
+/// with nothing above white but still finer shades than 8 bits; the settings window says so.)
 pub fn on_hdr(_: isize) -> bool {
     let l = NOW.with(|n| n.get());
     l.white > 0.0 && (l.wide || l.peak > l.white * 1.01)

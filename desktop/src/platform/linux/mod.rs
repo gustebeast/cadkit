@@ -17,7 +17,7 @@ use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_compositor::WlCompositor, wl_region::WlRegion, wl_registry::WlRegistry, wl_subcompositor::WlSubcompositor, wl_subsurface::WlSubsurface, wl_surface::WlSurface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::wp::color_management::v1::client::{
-    wp_color_management_surface_feedback_v1::{self, WpColorManagementSurfaceFeedbackV1}, wp_color_manager_v1::{self, WpColorManagerV1}, wp_image_description_info_v1::{self, WpImageDescriptionInfoV1}, wp_image_description_v1::{self, WpImageDescriptionV1},
+    wp_color_management_surface_feedback_v1::{self, WpColorManagementSurfaceFeedbackV1}, wp_color_management_surface_v1::WpColorManagementSurfaceV1, wp_color_manager_v1::{self, Feature, Primaries, RenderIntent, TransferFunction, WpColorManagerV1}, wp_image_description_creator_params_v1::WpImageDescriptionCreatorParamsV1, wp_image_description_info_v1::{self, WpImageDescriptionInfoV1}, wp_image_description_v1::{self, WpImageDescriptionV1},
 };
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, wp_fractional_scale_v1::{self, WpFractionalScaleV1}};
 use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
@@ -203,12 +203,35 @@ struct Wl {
     light: hdr::Light,
     /// (the same, as it is being told)
     told: hdr::Light,
+    /// what can be said of a picture here, of the four things an HDR one needs said
+    can: [bool; 4],
+    /// the picture's description, once the desktop has taken it
+    ready: Option<bool>,
 }
 
 // THE SCREEN'S DYNAMIC RANGE, as the desktop says it for the window (and again whenever it changes: another
 // screen, HDR turned on, the brightness of white moved).
 impl Dispatch<WpColorManagerV1, ()> for Wl {
-    fn event(_: &mut Self, _: &WpColorManagerV1, _: wp_color_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(s: &mut Self, _: &WpColorManagerV1, e: wp_color_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        use wayland_client::WEnum::Value;
+        use wp_color_manager_v1::Event as E;
+        match e {
+            E::SupportedFeature { feature: Value(Feature::Parametric) } => s.can[0] = true,
+            E::SupportedFeature { feature: Value(Feature::SetLuminances) } => s.can[1] = true,
+            E::SupportedFeature { feature: Value(Feature::SetMasteringDisplayPrimaries) } => s.can[2] = true,
+            E::SupportedTfNamed { tf: Value(TransferFunction::ExtLinear) } => s.can[3] = true,
+            _ => {}
+        }
+    }
+}
+wayland_client::delegate_noop!(Wl: WpColorManagementSurfaceV1);
+wayland_client::delegate_noop!(Wl: WpImageDescriptionCreatorParamsV1);
+/// (the picture's own description: `Under::dress`)
+struct Own;
+impl Dispatch<WpImageDescriptionV1, Own> for Wl {
+    fn event(s: &mut Self, _: &WpImageDescriptionV1, e: wp_image_description_v1::Event, _: &Own, _: &Connection, _: &QueueHandle<Self>) {
+        s.ready = Some(!matches!(e, wp_image_description_v1::Event::Failed { .. }));
+    }
 }
 impl Dispatch<WpColorManagementSurfaceFeedbackV1, ()> for Wl {
     fn event(_: &mut Self, f: &WpColorManagementSurfaceFeedbackV1, e: wp_color_management_surface_feedback_v1::Event, _: &(), c: &Connection, qh: &QueueHandle<Self>) {
@@ -276,6 +299,9 @@ struct Under {
     /// buffer's. (At GTK's whole scale, 2 for a screen at 1.45, the card drew twice the pixels that were
     /// shown, and the desktop blurred them down.) None: the desktop cannot, and GTK's scale is used.
     port: Option<WpViewport>,
+    /// says what the picture's numbers mean (HDR); and the picture's own words to it, once there are any
+    colour: Option<WpColorManagerV1>,
+    dress: RefCell<Option<WpColorManagementSurfaceV1>>,
     queue: RefCell<(EventQueue<Wl>, Wl)>,
     display: *mut std::ffi::c_void,
 }
@@ -307,6 +333,7 @@ impl Under {
             none.destroy();
             let mut wl = Wl::default();
             let mut port = None;
+            let mut colour = None;
             if let (Ok(m), Ok(v)) = (globals.bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ()), globals.bind::<WpViewporter, _, _>(&qh, 1..=1, ())) {
                 // (asked of the window's own surface: it is on the screen already, so the answer comes at once)
                 m.get_fractional_scale(&parent, &qh, ());
@@ -314,6 +341,7 @@ impl Under {
             }
             if let Ok(m) = globals.bind::<WpColorManagerV1, _, _>(&qh, 1..=1, ()) {
                 m.get_surface_feedback(&parent, &qh, ()).get_preferred_parametric(&qh, ());
+                colour = Some(m);
                 // (the description, then what is in it)
                 for _ in 0..2 {
                     queue.roundtrip(&mut wl).map_err(|e| e.to_string())?;
@@ -321,12 +349,53 @@ impl Under {
             }
             queue.roundtrip(&mut wl).map_err(|e| e.to_string())?;
             hdr::say(wl.light);
-            Ok(Under { conn, surface, sub, port, queue: RefCell::new((queue, wl)), display })
+            Ok(Under { conn, surface, sub, port, colour, dress: RefCell::new(None), queue: RefCell::new((queue, wl)), display })
         }
     }
 }
 
 impl Under {
+    fn can_hdr(&self) -> bool {
+        self.colour.is_some() && self.queue.borrow().1.can == [true; 4]
+    }
+
+    /// THE PICTURE IS HDR up to `peak` nits (None: an ordinary one again), from its next frame on. It is said
+    /// here and not left to the driver (a Vulkan surface in scRGB): NVIDIA's says only that 1.0 is 80 nits, as
+    /// the brightest there is, and KWin then cut the picture there, at 0.4 of white (2026-12-16: 253 shown as
+    /// 167). The driver says nothing of a surface in plain sRGB, whatever its format, so that is what it has:
+    /// the two must never both speak (the desktop ends a program that does).
+    fn dress(&self, peak: Option<f32>) -> Result<(), String> {
+        let Some(m) = self.colour.as_ref() else { return Err("the desktop has no colour management".into()) };
+        let mut q = self.queue.borrow_mut();
+        let (queue, wl) = &mut *q;
+        let qh = queue.handle();
+        let mut dress = self.dress.borrow_mut();
+        let Some(peak) = peak else {
+            if let Some(d) = dress.take() {
+                d.unset_image_description();
+                d.destroy();
+            }
+            return self.conn.flush().map_err(|e| e.to_string());
+        };
+        let p = m.create_parametric_creator(&qh, ());
+        p.set_primaries_named(Primaries::Srgb);
+        p.set_tf_named(TransferFunction::ExtLinear);
+        p.set_luminances(0, 80, hdr::WHITE as u32);
+        p.set_mastering_luminance(0, peak.ceil() as u32);
+        p.set_max_cll(peak.ceil() as u32);
+        let d = p.create(&qh, Own);
+        wl.ready = None;
+        while wl.ready.is_none() {
+            queue.roundtrip(wl).map_err(|e| e.to_string())?;
+        }
+        if wl.ready == Some(true) {
+            dress.get_or_insert_with(|| m.get_surface(&self.surface, &qh, ())).set_image_description(&d, RenderIntent::Perceptual);
+        }
+        d.destroy();
+        self.conn.flush().map_err(|e| e.to_string())?;
+        if wl.ready == Some(true) { Ok(()) } else { Err("the desktop does not take the HDR picture's description".into()) }
+    }
+
     /// The scale as it is now, what the desktop has said since taken in.
     fn scale(&self) -> Option<f64> {
         let mut q = self.queue.borrow_mut();
@@ -538,6 +607,16 @@ pub fn page_px(w: &Window) -> f64 {
 
 pub fn handle(w: &Window) -> isize {
     w.win.as_ptr() as isize
+}
+
+/// Can the picture be HDR here?
+pub fn can_hdr(w: &Window) -> bool {
+    w.under.can_hdr()
+}
+
+/// The picture is HDR up to `peak` nits (floats, 1.0 = 80 nits), or an ordinary one again: see `Under::dress`.
+pub fn dress(w: &Window, peak: Option<f32>) -> Result<(), String> {
+    w.under.dress(peak)
 }
 
 pub fn surface(instance: &wgpu::Instance, window: &Arc<Window>) -> Result<wgpu::Surface<'static>, String> {

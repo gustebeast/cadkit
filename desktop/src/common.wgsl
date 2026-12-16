@@ -75,7 +75,7 @@ fn hdr_out(lin: vec3f, white: f32, peak: f32, gamma: bool) -> vec3f {
   }
   let v = l * white;
   let m = max(v.r, max(v.g, v.b));
-  let k = min(white, 0.75 * peak);
+  let k = min(white, peak);      // (never under white: a screen with little room above it would show white dimmer than SDR does)
   if (m <= k) { return v; }
   let room = max(peak - k, 1e-3);
   return v * ((k + room * (1.0 - exp(-(m - k) / room))) / m);

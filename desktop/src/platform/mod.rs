@@ -12,6 +12,7 @@
 //!   page_px(&Window)               how many of the window's pixels one of a page's is
 //!   BACKENDS                       the graphics APIs there are here, best first
 //!   FLOAT_SURFACE                  whether the picture is best handed over as linear floats here
+//!   can_hdr(..), dress(..)        an 8-bit picture made an HDR one and back, where FLOAT_SURFACE is false
 //!   activation(), activated(..)    the desktop's leave to come in front, carried from one process to another
 //!   cap, dda, wgc, hdr             captures and input for the checks; the screen's dynamic range
 //!

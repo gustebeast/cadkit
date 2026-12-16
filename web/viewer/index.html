@@ -1796,8 +1796,8 @@
       : i.surface !== 'float' ? 'needs the float output, which this graphics API does not offer here' : '';
     const nits = n => `${Math.round(n)} nits`;
     row('dynamic range', 'range', [['sdr', 'SDR', ''], ['hdr', 'HDR', hdrWhy]], NATIVE && i ? i.range : 'sdr',
-        !NATIVE || !i ? '' : i.hdr_screen && i.peak_nits && i.peak_nits < i.white_nits * 1.05
-        ? `the desktop's white (${nits(i.white_nits)}) is already as bright as this screen goes, so HDR has nothing to add: lower the SDR brightness in the display settings to leave room`
+        !NATIVE || !i ? '' : i.range === 'hdr' && i.peak_nits && i.peak_nits < i.white_nits * 1.05
+        ? `finer shades, but no brighter highlights: the desktop's white (${nits(i.white_nits)}) is already as bright as this screen goes (a lower SDR brightness in the display settings leaves room)`
         : i.range === 'hdr' ? `white at ${nits(i.white_nits)} (the desktop's), highlights up to ${i.peak_nits ? nits(i.peak_nits) : 'the screen\'s peak'}`
         : i.hdr_screen ? `nothing brighter than the desktop's white (${nits(i.white_nits)})` : '');
     $('gfxPanel').innerHTML = out.join('');

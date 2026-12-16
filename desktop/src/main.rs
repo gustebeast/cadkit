@@ -174,10 +174,19 @@ fn screen_curve(g: &mut Gfx) -> bool {
 /// Where the picture is otherwise handed over in 8 bits (Linux), the surface is changed to floats for HDR and
 /// back again for SDR.
 fn screen_range(g: &mut Gfx) -> bool {
-    // (a screen whose white is already as bright as it goes shows nothing more in HDR, only its highlights dimmer)
-    let want = g.range == "hdr" && hdr::on_hdr(g.hwnd) && hdr::peak_nits(g.hwnd) > hdr::sdr_white(g.hwnd).map(|w| w * 80.0 * 1.05);
+    let mut want = g.range == "hdr" && hdr::on_hdr(g.hwnd);
+    if let Some(peak) = hdr::peak_nits(g.hwnd).filter(|p| g.hdr_surface.is_some() && want && (!g.r.hdr || g.r.peak != p / 80.0)) {
+        if let Err(e) = platform::dress(&g.window, Some(peak)) {
+            eprintln!("HDR: {e}");
+            want = false;
+        }
+    }
     if let Some(f) = g.hdr_surface.filter(|_| want != (g.config.format == wgpu::TextureFormat::Rgba16Float)) {
-        (g.config.format, g.config.color_space) = if want { (wgpu::TextureFormat::Rgba16Float, wgpu::SurfaceColorSpace::ExtendedSrgbLinear) } else { (f, wgpu::SurfaceColorSpace::Auto) };
+        if !want {
+            let _ = platform::dress(&g.window, None);
+        }
+        // (plain sRGB to the driver in either case: what the floats are is said by `dress`)
+        (g.config.format, g.config.color_space) = if want { (wgpu::TextureFormat::Rgba16Float, wgpu::SurfaceColorSpace::Srgb) } else { (f, wgpu::SurfaceColorSpace::Auto) };
         g.surface.configure(&g.r.device, &g.config);
         g.r.set_surface(g.config.format);
         g.r.set_white(if want { hdr::sdr_white(g.hwnd).unwrap_or(1.0) } else { 1.0 });
@@ -662,7 +671,7 @@ fn try_backend(window: &Arc<Window>, which: &str, args: &Args, size: PhysicalSiz
     };
     let line = format!("{:?} / {} / driver {}{note}; surface {:?} {:?} (offered: {:?})", info.backend, info.name, info.driver_info, config.format, config.present_mode, caps.formats);
     // (8 bits now, floats when HDR is chosen: screen_range)
-    let float = caps.color_spaces(wgpu::TextureFormat::Rgba16Float).contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR);
+    let float = caps.color_spaces(wgpu::TextureFormat::Rgba16Float).contains(wgpu::SurfaceColorSpaces::SRGB) && platform::can_hdr(window);
     let hdr_surface = Some(config.format).filter(|f| !platform::FLOAT_SURFACE && float && *f != wgpu::TextureFormat::Rgba16Float);
     Ok((surface, config, r, line, info, why, hdr_surface))
 }
@@ -1228,8 +1237,7 @@ impl App {
             "size": [g.r.size().0, g.r.size().1],
             "moving": g.r.moving_size().map(|(w, h)| [w, h]),
             "auto_up": g.r.moving_upscale().name(),
-            // (chosen, though the screen leaves it no room just now: the page says so, and it comes on by itself)
-            "range": if g.r.hdr || g.hdr_surface.is_some() && g.range == "hdr" && hdr::on_hdr(g.hwnd) { "hdr" } else { "sdr" },
+            "range": if g.r.hdr { "hdr" } else { "sdr" },
             "hdr_screen": hdr::on_hdr(g.hwnd),
             "peak_nits": hdr::peak_nits(g.hwnd).map(|n| n * hdr::real(g.hwnd)),
             "white_nits": if g.hdr_surface.is_some() { hdr::sdr_white(g.hwnd).unwrap_or(1.0) } else { g.r.white } * 80.0 * hdr::real(g.hwnd),
