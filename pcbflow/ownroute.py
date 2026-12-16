@@ -6,7 +6,7 @@ work freerouting's boards get (post-route parts, repairs, thermal spokes, refill
 canonical UUIDs), so the two routers are compared on equal terms.
 
 Two interpreters, because the two halves need different things:
-  --core   the routing: Python 3.12 + numba (re-run under `py -3.12` if this one lacks numba)
+  --core   the routing: Python 3.12 + numba (re-run under `python3.12` if this one lacks numba)
   --post   route.post_route: KiCad's Python (pcbnew)
 Plain `ownroute.py <stem>` does both, each in whichever interpreter has what it needs."""
 from __future__ import annotations
@@ -28,7 +28,11 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KICAD_PY = os.environ.get("KICAD_PYTHON", "C:/Program Files/KiCad/10.0/bin/python.exe")
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import kicad_env  # noqa: E402
+
+KICAD_PY = kicad_env.kicad_python()
 
 
 class _Tee:
@@ -181,7 +185,7 @@ if __name__ == "__main__":
     else:
         if _has("numba"):
             core(stem)
-        elif subprocess.call(["py", "-3.12", me, stem, "--core"], env=_clean_env()):
+        elif subprocess.call(kicad_env.cad_python() + [me, stem, "--core"], env=_clean_env()):
             sys.exit("ownroute: routing failed")
         sys.stdout.flush()
         if _has("pcbnew"):

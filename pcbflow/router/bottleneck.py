@@ -1,6 +1,6 @@
 """Bottleneck report: the global plan read the way an engineer reads a ratsnest.
 
-    py -3.12 -m router.bottleneck <stem> [--top 6] [--json out.json]
+    python3.12 -m router.bottleneck <stem> [--top 6] [--json out.json]
 
 <stem> is a laid-out, UNROUTED board (layout.py's output; a trial's *.unrouted.kicad_pcb
 copied to <stem>.kicad_pcb). Reports only -- changes nothing.

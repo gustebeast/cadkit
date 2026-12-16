@@ -1,6 +1,6 @@
 """widepath.judge `declared`: a bounded declared neck is WARN only while the copper keeps to it.
 
-    py -3.12 cadkit/pcbflow/test_declared_neck.py
+    python3.12 cadkit/pcbflow/test_declared_neck.py
 
 Two 3 x 3 mm lands joined by a 0.5 mm strip 1.3 mm long, judged at need 0.70 (VIN_CM5 at
 U205, brain_board esc11: 0.49 for 1.33 in the pregate):

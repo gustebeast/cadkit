@@ -1,7 +1,7 @@
 """A pour band's need is its OWN layer's drawn width (brain_board fold10 pre-check, 2026-11-26:
 an In3 +24V band at 3 A wanted 0.95, the outer width, where the gate wants 2.15).
 
-    py -3.12 test_band_inner_need.py
+    python3.12 test_band_inner_need.py
 
 Two lands 30 mm apart, a 3 A band between them on F.Cu and on In3.Cu at a 20 C rise:
 pour_around.last["need"] is copper.drawn_width_mm for that layer (0.95 / 2.15), and the inner

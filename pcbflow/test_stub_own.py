@@ -1,6 +1,6 @@
 """pour_around's neck note agrees with the power gate (2026-11-22).
 
-    py -3.12 test_stub_own.py
+    python3.12 test_stub_own.py
 
 brain_board sa_away s1: +5V_RAW's band read "neck 0.68 of 1.35 -- pinched by U221.1" while the
 gate (rasterpath on the filled board) measured 1.37 PASS -- the pinch lay on U221.5's escape stub,

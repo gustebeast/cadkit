@@ -1,6 +1,6 @@
 """A29 with vias: a drive's own antipads are not judged, its return vias are (2026-11-21).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_quality_a29_vias.py <stem with BST_HO on In2>
+    python3.12 ../kicad.py test_quality_a29_vias.py <stem with BST_HO on In2>
 
   0  as laid (2 signal vias, a GND via beside each)   -> BST_HO passes, "each with a GND via"
   1  the GND vias within 1.5 mm of BST_HO's vias gone  -> FAIL, "without a GND via"

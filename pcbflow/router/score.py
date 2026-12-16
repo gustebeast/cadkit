@@ -1,6 +1,6 @@
 """score.py: a placed board's routability, measured by routing it (router alone, no finish).
 
-    py -3.12 -m router.score <stem> [<stem> ...] [--jobs N] [--budget S]
+    python3.12 -m router.score <stem> [<stem> ...] [--jobs N] [--budget S]
 
 One JSON line per board, keys in order of how much they matter:
   open        connections the router could not make (failed nets + open plane joins)

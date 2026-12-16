@@ -2,8 +2,8 @@
 
 COPY THIS FILE TO YOUR PROJECT AS `elec/blinky.py` (it writes beside itself), then:
 
-    py -3.12 elec/blinky.py
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/finish.py elec/out/blinky
+    python3.12 elec/blinky.py
+    python3.12 cadkit/kicad.py cadkit/pcbflow/finish.py elec/out/blinky
 
 The first line writes elec/out/blinky.net and elec/out/blinky.board.json. The second
 places, routes, checks and labels the board (elec/out/blinky.kicad_pcb -- open it in

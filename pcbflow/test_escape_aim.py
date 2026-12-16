@@ -2,7 +2,7 @@
 (brain_board fold8, 2026-11-26: U221.6's east end was fenced by U221.10's corner pad, so the
 stub fell back to the WEST end and ran into U221.5's +5V_RAW foot).
 
-    py -3.12 test_escape_aim.py
+    python3.12 test_escape_aim.py
 
 U1 has two 0.30 x 2.40 pins on 0.5 pitch (U221.5 / .6 of a TPS259470A).
   1. the band's next pin is west: the stub runs west from U1.6;

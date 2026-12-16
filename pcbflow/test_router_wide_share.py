@@ -1,6 +1,6 @@
 """Two wide nets too close are seen as sharing space (brain_board esc11, 2026-11-22).
 
-    py -3.12 test_router_wide_share.py <dir holding a placed brain board as b.kicad_pcb /
+    python3.12 test_router_wide_share.py <dir holding a placed brain board as b.kicad_pcb /
         b.kicad_pro / b.board.json (rPS_11a3's .unrouted board)>
 
 The router stamped every net for a REFERENCE-width neighbour and read "shares" on the

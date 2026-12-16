@@ -1,6 +1,6 @@
 """Check what DRC cannot: matched-length groups, pair integrity, net lengths.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/verify.py elec/out/optical
+    python3.12 cadkit/kicad.py cadkit/pcbflow/verify.py elec/out/optical
 
 RUNS UNDER KICAD'S PYTHON (it reads tracks, so it needs pcbnew).
 

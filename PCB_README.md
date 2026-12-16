@@ -21,14 +21,14 @@ goes; `cadkit/pcbflow` places, autoroutes, checks, labels and exports it.
 
 ```
   elec/<board>.py            you write this          (your CAD Python + SKiDL)
-        │  py -3.12 elec/<board>.py
+        │  python3.12 elec/<board>.py
         ▼
   elec/out/<board>.net  +  elec/out/<board>.board.json
-        │  <KiCad python> cadkit/pcbflow/finish.py elec/out/<board>
+        │  python3.12 cadkit/kicad.py cadkit/pcbflow/finish.py elec/out/<board>
         ▼
   elec/out/<board>.kicad_pcb      placed, routed, DRC-clean, labelled   (open it in KiCad)
   elec/geom/<board>.geom.json     what the CAD builds the board from    (commit this)
-        │  <KiCad python> elec/fab.py <board>
+        │  python3.12 cadkit/kicad.py elec/fab.py <board>
         ▼
   elec/out/fab/<board>.zip        gerbers, drill, BOM, CPL, ORDER.txt, ROTATION-CHECK.txt
 ```
@@ -37,10 +37,10 @@ goes; `cadkit/pcbflow` places, autoroutes, checks, labels and exports it.
 
 | needs | where |
 |---|---|
-| KiCad 10 | its `bin/python.exe` (has `pcbnew`) and `bin/kicad-cli.exe` |
-| SKiDL | `py -3.12 -m pip install skidl` — in your CAD Python, not KiCad's |
-| Java 25 runtime | e.g. Temurin JRE 25; found under `%LOCALAPPDATA%\Programs\temurin\`, on `PATH`, or via `$JAVA` |
-| freerouting 2.x | `freerouting.jar` at `%LOCALAPPDATA%\Programs\freerouting\`, or `$FREEROUTING_JAR`. ~64 MB, deliberately not in any repo — and never in a temp folder |
+| KiCad 10 | found where the system puts it: `python3.12 cadkit/kicad.py` says what was found. Linux: `kicad` and `kicad-library` (footprints, symbols); the 3D library is not needed |
+| SKiDL | `python3.12 -m pip install skidl` — in your CAD Python, not KiCad's |
+| Java 25 runtime | e.g. Temurin JRE 25; found on `PATH`, under `%LOCALAPPDATA%\Programs\temurin\` (Windows) or `/usr/lib/jvm` (Linux), or via `$JAVA`. Only `route.py` (freerouting) needs it, not `ownroute.py` |
+| freerouting 2.x | `freerouting.jar` at `%LOCALAPPDATA%\Programs\freerouting\` (Windows) or `~/.local/share/freerouting/` (Linux), or `$FREEROUTING_JAR`. ~64 MB, deliberately not in any repo — and never in a temp folder |
 
 ### The first board
 
@@ -49,8 +49,8 @@ mkdir elec
 cp cadkit/pcbflow/example/blinky.py elec/blinky.py
 cp cadkit/pcbflow/example/fab.py    elec/fab.py
 cp cadkit/pcbflow/example/cad_geom_check.py elec/cad_geom_check.py   # then point its _cad() at your assembly
-py -3.12 elec/blinky.py
-"C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/finish.py elec/out/blinky
+python3.12 elec/blinky.py
+python3.12 cadkit/kicad.py cadkit/pcbflow/finish.py elec/out/blinky
 ```
 
 The last line must end `blinky: 0 unconnected, 0 violation(s)`. Then in the CAD:
@@ -210,7 +210,7 @@ the file's header.
 1. **Export after every route**, as the last step of whatever produces the board:
 
    ```bash
-   "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/kicad_geom.py --out elec/geom elec/out/controller
+   python3.12 cadkit/kicad.py cadkit/kicad_geom.py --out elec/geom elec/out/controller
    ```
 
    The two KiCad-side scripts import nothing but `pcbnew`, so they run in KiCad's bundled

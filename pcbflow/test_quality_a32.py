@@ -1,6 +1,6 @@
 """A32: a series part passes on no more current than it receives (lead 2026-11-22).
 
-    PYTHONPATH=<headless> "C:/Program Files/KiCad/10.0/bin/python.exe" \
+    PYTHONPATH=<headless> python3.12 cadkit/kicad.py \
         cadkit/pcbflow/test_quality_a32.py <stem of an esc12 brain_board run, e.g. rPS_12a2/output_board>
 
 The board's notes as they were (+5V_SW at 2 A between U221 and F202, +5V_RAW and +5V_CM5 at 4 A):
@@ -17,7 +17,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import _testargs  # noqa: E402
-# before quality's import: it needs pcbnew, which py -3.12 has not -- the SKIP comes first
+# before quality's import: it needs pcbnew, which python3.12 has not -- the SKIP comes first
 _testargs.need(1, '<stem> of an esc12 brain_board run, e.g. rPS_12a2/output_board')
 import quality as Q  # noqa: E402
 ctx = Q.Ctx(sys.argv[1])

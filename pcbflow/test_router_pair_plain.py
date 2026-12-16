@@ -1,6 +1,6 @@
 """A declared pair is routed as two plain partnered nets, and the report names it.
 
-    py -3.12 test_router_pair_plain.py
+    python3.12 test_router_pair_plain.py
 
 The router lays no pair coupled: a pair (model.pair_groups) takes the path of a two-net match
 group without same_layer -- partner order and band, nothing else -- and verify.py judges its

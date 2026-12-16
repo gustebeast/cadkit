@@ -4,7 +4,7 @@
 the same pass, so a lesson learned ordering one board is checked on every board after it.
 
 ```bash
-"C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/quality.py elec/out/<board>
+python3.12 cadkit/kicad.py cadkit/pcbflow/quality.py elec/out/<board>
 ```
 
 `pcbflow/finish.py` runs it at the end of every board run (its last line ends
@@ -1523,7 +1523,7 @@ repo:
      judgement (value, rating) as a manual rule that names the automated one.
 3. **Run it over the existing boards.** A new rule that fails old boards is the rule
    working; fix them or waive them with reasons.
-4. Commit, then `py -3.12 tools/propagate.py` so every project has it.
+4. Commit, then `python3.12 tools/propagate.py` so every project has it.
 
 Never renumber a rule: boards sign and waive by id.
 

@@ -1,6 +1,6 @@
 """A snapshot hold never outranks a hard rule; a real hold still stops the flow (lead 2026-11-23).
 
-    py -3.12 test_snapshot_release.py
+    python3.12 test_snapshot_release.py
 
 brain_board pr_s1: U13 was snapshot-held where mP0 left it, J1's panel turn moved its lands, and
 U13 sat 14.74 mm from J1 against a HARD 14 -- the flow stopped before layout. A tiny board:

@@ -1,6 +1,6 @@
 """place_init.py: a legal first placement from intent + netlist (PLACEMENT.md step (b)).
 
-    py -3.12 place_init.py <stem> <intent.json> [--out placements.json] [--keep REF,...]
+    python3.12 place_init.py <stem> <intent.json> [--out placements.json] [--keep REF,...]
 
 <stem>.parts.json (place_geom) gives each part's local pads / courtyard; <stem>.board.json
 the outline and cutouts; the intent (place_intent) the rules. Writes {ref: [x, y, rot]} in

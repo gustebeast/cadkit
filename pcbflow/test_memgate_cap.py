@@ -1,6 +1,6 @@
 """memgate's commit cap is keyed on what CMD runs, not on --name (brain_board fold19, 2026-11-29:
 the relaunched off arms got 24.0 / 19.1 GB, the fresh on arms the 12 GB floor and HIT it --
-place_cells' R70_270 died of MemoryError on one side of the A/B only).  py -3.12 test_memgate_cap.py"""
+place_cells' R70_270 died of MemoryError on one side of the A/B only).  python3.12 test_memgate_cap.py"""
 import json
 import os
 import sys

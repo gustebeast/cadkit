@@ -1,6 +1,6 @@
 """Take up only the closures that broke a rule, and keep the rest.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/prune_closures.py elec/out/optical
+    python3.12 cadkit/kicad.py cadkit/pcbflow/prune_closures.py elec/out/optical
 
 Reads <stem>.preclose.kicad_pcb (the board before close_last ran), <stem>.kicad_pcb (after
 it) and <stem>.finish.drc.json (DRC of the after board). Every track or via that is new

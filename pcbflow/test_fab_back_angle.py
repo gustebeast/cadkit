@@ -6,7 +6,7 @@ RIGHT -- the fab's pin-1 dot, or its "-" mark for an LED, on our pad 1). The old
 (old - rot + 180) gave 90 for the emitter and 270 for the expander: both previewed a half turn out,
 and both previewed right once turned to the angles below.
 
-    py -3.12 test_fab_back_angle.py
+    python3.12 test_fab_back_angle.py
 """
 import fab_frames as F
 

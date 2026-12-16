@@ -3,7 +3,7 @@ pin makes its net a supply for auto_decaps (lead 2026-11-26, brain_board p11: U5
 input caps were snapshot-held 15-19 mm from U5, and VSTBY matched no SUPPLY pattern, so they had
 no rule at all).
 
-    py -3.12 test_snapshot_gate.py
+    python3.12 test_snapshot_gate.py
 
 A synthetic board, no files: U1 (an 8-pin part, pin 2 its input on net VSTBY, pin 1 GND) and
 C1 / C2 (0402, VSTBY to GND).

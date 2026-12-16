@@ -1,6 +1,6 @@
 """quick.py: one negotiation round -- the cheap REJECT filter in front of a placement score.
 
-    py -3.12 -m router.quick <stem> [k]        # prints one JSON line
+    python3.12 -m router.quick <stem> [k]        # prints one JSON line
 
 k rounds (default 1) of the main negotiation, no global plan, no rip. What it
 can tell (optical, 2026-11-09 and 11-14): a move that leaves a net with NO PATH, or that makes

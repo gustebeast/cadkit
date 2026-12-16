@@ -1,6 +1,6 @@
 """frozen_check names the cut, not the crowd (lead 2026-11-22).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_frozen_blame.py <dir holding rPS_11a4's routed board as
+    python3.12 ../kicad.py test_frozen_blame.py <dir holding rPS_11a4's routed board as
         b.kicad_pcb / b.kicad_pro and its layout baseline b.frozen_base.json>
 
 rPS_11a4 (brain board, esc11 seed 4): the post-route island repair laid GND 0.25 mm tracks through +24V_LED's

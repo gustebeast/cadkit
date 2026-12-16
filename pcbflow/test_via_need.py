@@ -1,6 +1,6 @@
 """One via need for the router and the gate (copper.via_drill_mm / via_barrel_mm).
 
-    py -3.12 test_via_need.py
+    python3.12 test_via_need.py
 
 The drill the router sizes is the smallest 0.05 step whose barrel is at least the gate's need,
 for every current: +24V's 3 A at 20 C (need 0.89760, a 0.40 barrel 0.89760 short by 6 um) gets

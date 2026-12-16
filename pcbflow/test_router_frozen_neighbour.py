@@ -1,6 +1,6 @@
 """A net's own frozen band does not hide a neighbour's from the router (2026-11-22).
 
-    py -3.12 test_router_frozen_neighbour.py
+    python3.12 test_router_frozen_neighbour.py
 
 brain_board rPS_11k1 and rPS_12k5 (ck_kwall) both stopped on one cut: +5V_SW's router track ran
 0.40 mm from +5V_BB's band, where a 0.51 mm track needs 0.255 + the band's 0.5 zone clearance.

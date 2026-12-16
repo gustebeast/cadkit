@@ -1,6 +1,6 @@
 """The router draws power copper at copper.draw_mm, and judges rails on the bare need.
 
-    py -3.12 test_router_drawn_width.py
+    python3.12 test_router_drawn_width.py
 
 copper.draw_mm(need) = need + RASTER_MARGIN_MM up to 0.05, and drawn_width_mm(amps) is
 draw_mm(required_width_mm(amps)), so the two can't disagree; every drawn width is over its

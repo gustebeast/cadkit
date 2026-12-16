@@ -1,6 +1,6 @@
 """swaps.py: a run's proposal, accepted, reaches the netlist exactly as the generator would write it (2026-11-22).
 
-    py -3.12 test_swaps.py RUN_DIR PLAIN.net SWAPPED.net
+    python3.12 test_swaps.py RUN_DIR PLAIN.net SWAPPED.net
 
 brain_board: RUN_DIR = esc13_pre9 (pin_swaps.json proposes FL3 / FL4's winding swap, 7 -> 3), PLAIN.net =
 srcPS24 (D+ on 1-4), SWAPPED.net = srcPS25 (the generator's own D- on 1-4 build).

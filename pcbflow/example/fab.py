@@ -2,8 +2,8 @@
 
 COPY THIS FILE TO YOUR PROJECT AS `elec/fab.py`, then:
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" elec/fab.py           # every board in BOARDS
-    "C:/Program Files/KiCad/10.0/bin/python.exe" elec/fab.py blinky    # just one
+    python3.12 cadkit/kicad.py elec/fab.py           # every board in BOARDS
+    python3.12 cadkit/kicad.py elec/fab.py blinky    # just one
 
 (KiCad's own Python: the drill check reads the board with pcbnew.)
 

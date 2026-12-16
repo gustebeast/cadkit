@@ -2,7 +2,7 @@
 //! over a native path tracer in one window. The page is the whole UI and says what the picture is of; this
 //! draws the picture.
 //!   desk.exe                    THE APP (installed as CadkitViewer.exe): one window, a tab a project
-//!   desk.exe <url>              one page of a cadkit server (py -m cadkit.web.view --serve), no tabs
+//!   desk.exe <url>              one page of a cadkit server (python3.12 -m cadkit.web.view --serve), no tabs
 //!   desk.exe [url] --selftest   that one page driven through its own controls, captures into ./out, exits
 //!                               (--selftest=quality,idle,...: only those parts of it; url defaults to
 //!                               http://127.0.0.1:8161/)

@@ -11,7 +11,9 @@ wx.DisableAsserts()
 import pcbnew
 import quality
 
-LIB = os.path.join(os.environ.get("KICAD10_FOOTPRINT_DIR", r"C:\Program Files\KiCad\10.0\share\kicad\footprints"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import kicad_env  # noqa: E402
+LIB = kicad_env.kicad_share("footprints")
 
 
 def fp(lib, name, ref, x, y, rot=0.0):

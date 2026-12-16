@@ -1,6 +1,6 @@
 """Hard near / decap rules against their regions, before placement (pi.feasibility).
 
-    py -3.12 test_feasibility.py
+    python3.12 test_feasibility.py
 
 brain_board sw2: C3 (U5's VIN cap, hard decap 2.0 at U5.2) was bound to region pd while U5
 sat in power; the flow placed for 20 minutes and ended NO ROOM.

@@ -24,7 +24,7 @@ The assembly viewer is a web page, `cadkit.web`:
     from cadkit.web import show          # never raises; viewer trouble can't break a build
 
 Dev-only tooling (the multi-agent worktree/merge CLI) lives in `cadkit/tools/` and is
-run as a script, not imported: `py -3.12 cadkit/tools/agent_sync.py`.
+run as a script, not imported: `python3.12 cadkit/tools/agent_sync.py`.
 
 Vendored into each project via `git subtree` at `<project>/cadkit`, so a cloned project
 repo is fully self-contained; the canonical upstream is the standalone `cadkit` repo.

@@ -1,6 +1,6 @@
 """channel_need.py -- channel needs -> hard placement keepouts (lead 2026-11-21).
 
-    py -3.12 channel_need.py INTENT_IN BOARD_GEOM.json CHANNELS.json INTENT_OUT
+    python3.12 channel_need.py INTENT_IN BOARD_GEOM.json CHANNELS.json INTENT_OUT
 
 A CHANNEL is the strip an around-band of a given need must find clear of MOVABLE parts. It is
 stated as a need between named pads, never as an offset to a part: placement satisfies it.

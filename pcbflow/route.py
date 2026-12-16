@@ -1,6 +1,6 @@
 """Autoroute a placed board: .kicad_pcb -> Specctra .dsn -> freerouting -> .ses -> board.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/route.py elec/out/lever_sensor
+    python3.12 cadkit/kicad.py cadkit/pcbflow/route.py elec/out/lever_sensor
 
 RUNS UNDER KICAD'S PYTHON, like layout.py and for the same reason (pcbnew).
 
@@ -46,8 +46,8 @@ import layout                                        # noqa: E402  (needs the pa
 import frozen_wall                                   # noqa: E402  (the one frozen-band wall)
 
 def _find_java():
-    """$JAVA, else the newest Temurin under %LOCALAPPDATA%\\Programs\\temurin, else `java`
-    on PATH. Returns a path that may not exist -- route() reports that with the fix."""
+    """$JAVA, else (Windows) the newest Temurin under %LOCALAPPDATA%\\Programs\\temurin, else
+    `java` on PATH, else (Linux) the newest under /usr/lib/jvm. Returns a path that may not exist -- route() reports that with the fix."""
     import glob
     env = os.environ.get("JAVA")
     if env:
@@ -56,7 +56,11 @@ def _find_java():
         r"%LOCALAPPDATA%\Programs\temurin\*\bin\java.exe")), reverse=True)
     if found:
         return found[0]
-    return shutil.which("java") or "java"
+    def ver(p):
+        m = re.search(r"\d+", os.path.basename(os.path.dirname(os.path.dirname(p))))
+        return int(m.group()) if m else 0
+    jvm = sorted(glob.glob("/usr/lib/jvm/*/bin/java"), key=ver, reverse=True)
+    return shutil.which("java") or (jvm[0] if jvm else "java")
 
 
 JAVA = _find_java()
@@ -77,17 +81,18 @@ def _find_jar():
     """
     import glob
     cands = [os.environ.get("FREEROUTING_JAR"),
-             os.path.expandvars(r"%LOCALAPPDATA%\Programs\freerouting\freerouting.jar")]
+             os.path.expandvars(r"%LOCALAPPDATA%\Programs\freerouting\freerouting.jar"),
+             os.path.expanduser("~/.local/share/freerouting/freerouting.jar")]
     cands += sorted(glob.glob(os.path.expandvars(
         r"%LOCALAPPDATA%\Temp\*\*\*\scratchpad\freerouting.jar")), reverse=True)
     for c in cands:
         if c and os.path.isfile(c):
             return c
     raise SystemExit(
-        r"freerouting.jar not found. Put it at "
-        r"%LOCALAPPDATA%\Programs\freerouting\freerouting.jar, or set FREEROUTING_JAR. "
+        r"freerouting.jar not found. Put it at %s, or set FREEROUTING_JAR. "
         r"(~64 MB, so deliberately NOT in the repo -- but it must not live in a session "
-        r"scratch directory either: that is how this pipeline came to depend on a temp dir.)")
+        r"scratch directory either: that is how this pipeline came to depend on a temp dir.)"
+        % (cands[1] if os.name == "nt" else cands[2]))
 
 
 JAR = _find_jar()
@@ -727,9 +732,9 @@ def route(stem, passes=None, timeout=14400, incremental=False, dsn_only=False):
     if dsn_only:
         print("  --dsn-only: stopping after the export")
         return dsn
-    if not os.path.isfile(JAVA):
+    if not (os.path.isfile(JAVA) or shutil.which(JAVA)):
         raise SystemExit("no Java runtime at %s -- freerouting 2.x needs Java 25 (e.g. "
-                         "Temurin JRE 25). Install one, or set JAVA to its java.exe" % JAVA)
+                         "Temurin JRE 25). Install one, or set JAVA to its java program" % JAVA)
     # -Djava.awt.headless=true: freerouting has no --no-gui flag and pops an
     # "Autorouter Confirmation" dialog on every run, which steals focus from
     # whoever is at the machine -- and this gets run many times per board.

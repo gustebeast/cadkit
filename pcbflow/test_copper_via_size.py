@@ -1,4 +1,4 @@
-"""Declared copper keeps its via size.  py -3.12 test_copper_via_size.py
+"""Declared copper keeps its via size.  python3.12 test_copper_via_size.py
 
 An intent `copper` via is [x, y] or [x, y, drill, d]; place_flow._copper must hand layout
 [net, x, y, drill, d] (brain_board 2026-11-25: it dropped the size, so every declared via was

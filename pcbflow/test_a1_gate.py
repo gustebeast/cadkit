@@ -2,7 +2,7 @@
 brain_board fold10: A1's one-layer axis cut read +24V at 0.08 mm, the gate 0.95 PASS, and A1
 failed the declared pin-pitch necks the gate grades against their declaration).
 
-    py -3.12 test_a1_gate.py
+    python3.12 test_a1_gate.py
 
 Checks: A1 has no width model of its own left (no axis cut, no pin-entry rule); A1 asks
 power_gate.verdicts; power_specs builds a path for EVERY destination part, not the first;

@@ -184,18 +184,8 @@ def _pour_guard(m, force=False):
 
 def _scipy_py():
     """A python with numpy + scipy for widepath (KiCad's has no scipy)."""
-    import shutil as _sh
-    if os.environ.get("CADKIT_SCIPY_PY"):
-        return [os.environ["CADKIT_SCIPY_PY"]]
-    if _sh.which("py"):
-        # ⚠ THE INTERPRETER ITSELF, NOT THE LAUNCHER: py.exe starts python.exe as ITS child, so
-        # the CPU _run_child reads off the process it started was the launcher's -- ~0 s
-        if not getattr(_scipy_py, "exe", None):
-            import subprocess
-            _scipy_py.exe = subprocess.run([_sh.which("py"), "-3.12", "-c", "import sys; print(sys.executable)"],
-                                           capture_output=True, text=True, check=True).stdout.strip()
-        return [_scipy_py.exe]
-    return [_sh.which("python3") or "python"]
+    import kicad_env
+    return kicad_env.cad_python()       # the interpreter itself: _run_child reads its CPU time
 
 
 def _path_widths(board, ents):

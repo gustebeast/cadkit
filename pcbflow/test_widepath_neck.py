@@ -1,4 +1,4 @@
-"""widepath.neck_length is a EUCLIDEAN length, not a Manhattan one.  py -3.12 test_widepath_neck.py
+"""widepath.neck_length is a EUCLIDEAN length, not a Manhattan one.  python3.12 test_widepath_neck.py
 
 brain_board SW5_2 (lead 2026-11-25): the old 4-connected graph read a neck that rises while it
 runs as dx + dy -- 1.13 mm for ~0.95 of copper -- and FAILed it. A 0.5 mm strip 2 mm long between

@@ -1,6 +1,6 @@
 """Pre-route pour gate: every declared pour leg's pins sit in one connected copper body.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" pour_gate.py BOARD.kicad_pcb NOTES_OR_INTENT.json
+    python3.12 ../kicad.py pour_gate.py BOARD.kicad_pcb NOTES_OR_INTENT.json
 
 ⚠ A POUR CUT BEFORE THE ROUTER IS A RAIL HANGING ON ROUTED BRIDGES (brain_board fold15 / fold16,
 2026-11-28). V5_PRE's In3 north leg (U211.1-U36.5-R98.1) was cut from the L1 body by +24V's

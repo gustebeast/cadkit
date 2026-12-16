@@ -4,7 +4,7 @@ PLACEMENT.md step (a). A board states what has to be where, and why; this module
 any placement (the hand one, or one place_init / place_refine produced), how much room
 each rule has: SLACK in mm, >= 0 met, < 0 broken. Nothing here moves a part.
 
-    py -3.12 place_intent.py <stem> <intent.json>     report every rule's slack, worst first
+    python3.12 place_intent.py <stem> <intent.json>     report every rule's slack, worst first
 
 <stem> needs <stem>.parts.json (place_geom.py, the parts' local geometry) and
 <stem>.board.json (the notes: placements, outline, cutouts). The intent is a list of
@@ -234,6 +234,11 @@ def declared_items(rules=(), notes=None):
     return out
 
 
+def _cross2(u, v):
+    """The z of two plane vectors' cross product (numpy 2.5 dropped np.cross for 2-vectors)."""
+    return u[0] * v[1] - u[1] * v[0]
+
+
 def _seg_poly_gap(poly, a, b):
     """Distance from segment ab to a convex polygon; 0 where they touch, cross or one holds the other."""
     poly = np.asarray(poly, float)
@@ -245,8 +250,8 @@ def _seg_poly_gap(poly, a, b):
         e0, e1 = poly[i], poly[(i + 1) % n]
         d = min(d, float(_seg_dist(np.stack([a, b]), e0, e1).min()))
         # proper crossing: the two segments straddle each other
-        c1 = np.cross(b - a, e0 - a) * np.cross(b - a, e1 - a)
-        c2 = np.cross(e1 - e0, a - e0) * np.cross(e1 - e0, b - e0)
+        c1 = _cross2(b - a, e0 - a) * _cross2(b - a, e1 - a)
+        c2 = _cross2(e1 - e0, a - e0) * _cross2(e1 - e0, b - e0)
         if c1 < 0 and c2 < 0:
             return 0.0
     return d

@@ -1,6 +1,6 @@
 """Filled and capped vias (quality.fab via_in_pad) are one fact read everywhere (lead 2026-11-24).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_filled_vias.py <run dir holding
+    python3.12 ../kicad.py test_filled_vias.py <run dir holding
         output_board.kicad_pcb + .board.json (brain_board pv_s1)>
 
 The brain board is ordered with epoxy-filled, capped vias (JLC POFV) so the router may put vias

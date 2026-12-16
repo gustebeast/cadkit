@@ -1,6 +1,6 @@
 """A kelvin tie sits on its shunt's land; two held parts may not overlap (brain_board fold12-15, 2026-11-27).
 
-    py -3.12 test_kelvin_seat.py
+    python3.12 test_kelvin_seat.py
 
 fold12-14: the PA/PB sense ties NT11 / NT12 / NT21 / NT22 (no courtyard) went where the net graph
 put them -- NT11 mid-path on FL1.4 -> R70.1, PA_VBUS 0.60 mm -- and A30 read all four NOT ON.

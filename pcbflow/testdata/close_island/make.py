@@ -1,7 +1,7 @@
 """Builds b.kicad_pcb / b.kicad_pro / b.board.json: the pour-island fixture for
 test_close_island.py. KiCad python:
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" make.py
+    python3.12 ../kicad.py make.py
 
 brain_board fold12's BST_SW in small, on a 24 x 16 mm two-layer board:
   * SW's switch-node pour on F.Cu, x 2..20, y 2..10, holding L1.2 (5, 5) and Q1.1 (15, 5);

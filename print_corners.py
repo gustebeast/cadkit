@@ -67,7 +67,7 @@ radius) and `c=` (the fit's clearance) and it draws min(what prints, seat_r + c)
 under PRINTS_SHARP, the mate's corner has to be rounded or chamfered to suit: seat_radius()
 says what the mate needs.
 
-    py -3.12 -m cadkit.print_corners part.step --up 0,0,1 --nozzle 0.8
+    python3.12 -m cadkit.print_corners part.step --up 0,0,1 --nozzle 0.8
 
 Self-test: `python -m cadkit.print_corners --test`.
 """

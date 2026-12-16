@@ -1,6 +1,6 @@
 """M12 / M42: a part bought ahead into the buyer's own stock at the fab (quality.sourced).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/test_quality_sourced.py
+    python3.12 cadkit/kicad.py cadkit/pcbflow/test_quality_sourced.py
 
   1  a short shelf, code not declared      -> M12 finding
   2  the same code in quality.sourced      -> no finding; a line for a person to confirm

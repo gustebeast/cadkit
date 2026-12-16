@@ -1,6 +1,6 @@
 """A broken HARD near rule stops place_flow (lead 2026-11-21).
 
-    py -3.12 cadkit/pcbflow/test_near_hard_stop.py RUN_DIR [RUN_DIR2]
+    python3.12 cadkit/pcbflow/test_near_hard_stop.py RUN_DIR [RUN_DIR2]
 
 RUN_DIR is a place_flow output (output_board.parts.json, flow/init.json, flow/intent.json)
 whose placement breaks at least one hard `near` rule -- esc_pre16 left C230 2.54 mm from

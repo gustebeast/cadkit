@@ -1,6 +1,6 @@
 """A26-A31's fail harness: break a real board's power layout on purpose, in memory.
 
-    PYTHONPATH=<headless> "C:/Program Files/KiCad/10.0/bin/python.exe" \
+    PYTHONPATH=<headless> python3.12 cadkit/kicad.py \
         cadkit/pcbflow/test_quality_a26_31.py <stem>
 
 The stem is a brain_board run with esc10's quality notes (power_paths with switch nodes,

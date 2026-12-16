@@ -25,9 +25,9 @@ git repo with a `cadkit/step_export.py` subtree — so there is no project list 
 maintain (a list would just be one more thing to drift). Outside that layout it
 finds nothing and is a harmless no-op.
 
-    py -3.12 cadkit/tools/propagate.py            # push canonical, pull into all consumers
-    py -3.12 cadkit/tools/propagate.py --dry-run  # show what would happen, change nothing
-    py -3.12 cadkit/tools/propagate.py --no-push   # skip the upstream push (pull only)
+    python3.12 cadkit/tools/propagate.py            # push canonical, pull into all consumers
+    python3.12 cadkit/tools/propagate.py --dry-run  # show what would happen, change nothing
+    python3.12 cadkit/tools/propagate.py --no-push   # skip the upstream push (pull only)
 """
 
 import argparse

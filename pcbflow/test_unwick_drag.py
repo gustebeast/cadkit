@@ -1,6 +1,6 @@
 """unwick never moves a via where the track it drags would short (brain_board pv_s1, 2026-11-24).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_unwick_drag.py <run dir holding
+    python3.12 ../kicad.py test_unwick_drag.py <run dir holding
         output_board.kicad_pcb + .board.json (brain_board pv_s1)>
 
 pv_s1 came out of the router with no shorts and out of unwick with three: the via moved out of
@@ -36,7 +36,9 @@ import pcbnew  # noqa: E402
 import unwick  # noqa: E402
 
 M, FM = pcbnew.ToMM, pcbnew.FromMM
-CLI = os.environ.get("KICAD_CLI", "C:/Program Files/KiCad/10.0/bin/kicad-cli.exe")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import kicad_env  # noqa: E402
+CLI = kicad_env.kicad_cli()
 # (the via unwick left, the land it came out of)
 CASES = [((173.77, 122.61), "Q202", "3"), ((168.44, 137.96), "C297", "2")]
 NETS = {"VIN_BRAIN", "GND"}

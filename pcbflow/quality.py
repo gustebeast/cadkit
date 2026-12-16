@@ -1,6 +1,6 @@
 """The standard quality pass for a ROUTED board. The rules live in cadkit/PCB_QUALITY.md.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/quality.py elec/out/<board>
+    python3.12 cadkit/kicad.py cadkit/pcbflow/quality.py elec/out/<board>
 
 DRC proves the copper matches the netlist and clears itself. It cannot say whether the
 board is any GOOD: whether a supply path necks down, whether an IC has a capacitor at its

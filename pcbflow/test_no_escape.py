@@ -1,6 +1,6 @@
 """A pour pin named in the rule's `no_escape` gets no escape stub (brain_board fold8, 2026-11-26).
 
-    py -3.12 test_no_escape.py
+    python3.12 test_no_escape.py
 
 U1 has two 0.30 x 2.40 pins on 0.5 pitch (U221.5 / .6 of a TPS259470A) and R1 a 1 x 1.4 land 10 mm
 off: pin_escapes gives U1.6 a stub by default (its neighbour is 0.2 mm away, under twice the zone

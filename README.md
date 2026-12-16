@@ -58,7 +58,7 @@ cadkit/
   web/               the assembly viewer, a web page: `from cadkit.web import show`
     export.py          parts -> assembly.glb + the kernel's own geometry, for measuring
     view.py            the local server, show(), and the scratch loop's export
-    desktop.py         `py -3.12 -m cadkit.web.desktop`: the same page as a path traced window
+    desktop.py         `python3.12 -m cadkit.web.desktop`: the same page as a path traced window
     boards.py parts.py real part models on circuit boards
     finishes.py        what bought parts are made of: steel, brass, rubber...
     viewer/index.html  the page (three.js); export(page=True) publishes it with a model
@@ -106,7 +106,7 @@ checkout, after committing your change there** (it refuses to run from a project
 vendored copy):
 
 ```
-py -3.12 tools/propagate.py        # pushes canonical, then re-pulls into every consumer
+python3.12 tools/propagate.py        # pushes canonical, then re-pulls into every consumer
 ```
 
 It pushes the canonical to its upstream (one source of truth), auto-discovers

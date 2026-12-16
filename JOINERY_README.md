@@ -294,7 +294,7 @@ Fit lessons from the first row:
   joint test — a mortise-neck constant plus a `_neck_height` point-probe.
 
 5. **Verify with volume probes, not eyes** (see `joinery.py` self-test —
-   `py -3.12 joinery.py`): seated = 0, +X free = 0, −X / ±Y / +Z all > 0.
+   `python3.12 joinery.py`): seated = 0, +X free = 0, −X / ±Y / +Z all > 0.
    A joint that "looks right" can still be an unconstrained slot.
 
 ## Octagon ("stop-sign") joint — both hosts print −Z→+Z
@@ -369,7 +369,7 @@ overhang. So the callsite
 reports *room* (`width`, `length`) and nothing else — no `force`, no `stem_frac`,
 no raw segments to get wrong.
 
-The self-test (`py -3.12 joinery.py`) gates all of this: ±Y/±Z locked, X free, the
+The self-test (`python3.12 joinery.py`) gates all of this: ±Y/±Z locked, X free, the
 fat stem (`width/2`, orange < green), the **tenon floor** ≥ nozzle, and the
 **mortise roof** measured at three widths to prove it stays one nozzle.
 

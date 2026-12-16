@@ -1,7 +1,7 @@
 """M2's land-symmetry test (quality.half_turn_alike): a two-ended part whose lands are the
 same turned round is one the frame fit cannot orient, and must be read in the fab's preview.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_quality_polarity.py   (quality.py needs pcbnew)
+    python3.12 ../kicad.py test_quality_polarity.py   (quality.py needs pcbnew)
 """
 import os
 import sys

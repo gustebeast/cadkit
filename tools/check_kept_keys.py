@@ -12,7 +12,7 @@ next build), edits the probe, fingerprints again, and asserts the key moved. The
 assert the opposite: a memo filling up while a build runs must NOT move a key -- a weak map or a
 kept.Memo; a plain dict global is hashed by value and does move (the last case shows it).
 
-    py -3.12 tools/check_kept_keys.py
+    python3.12 tools/check_kept_keys.py
 """
 
 from __future__ import annotations

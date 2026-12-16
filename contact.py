@@ -102,7 +102,7 @@ def contact_ring(bore_d, axis_point=(0.0, 0.0, 0.0), axis_dir=(1.0, 0.0, 0.0),
                                             print_up))
 
 
-# ── Self-test: geometry gates (run `py -3.12 contact.py`) ────────────────────
+# ── Self-test: geometry gates (run `python3.12 contact.py`) ────────────────────
 if __name__ == "__main__":
     import sys
 

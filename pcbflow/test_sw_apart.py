@@ -1,6 +1,6 @@
 """auto_floorplan gives an external-FET converter's SW node its `apart` (brain_board c5, 2026-11-22).
 
-    py -3.12 test_sw_apart.py
+    python3.12 test_sw_apart.py
 
 The LM5122's BST_SW joins five parts (controller, inductor, two FETs, bootstrap cap). The
 switch-node rule took nets of at most 4 parts, so the boost had no apart, and the USB hub's

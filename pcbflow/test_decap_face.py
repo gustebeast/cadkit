@@ -1,6 +1,6 @@
 """face_decaps: a decap seated crossed is turned to face its pins (brain_board fold15 / po25, 2026-11-28).
 
-    py -3.12 test_decap_face.py
+    python3.12 test_decap_face.py
 
 No board: brain_board fold16's own geometry (U1's pins 125-128, U16, C129, C97 from its
 parts.json) at fold16's poses.

@@ -1,6 +1,6 @@
 """Rails early (the DEFAULT; OWNROUTE_RAILS_EARLY=0 turns it off): rails alone first, signals round the held rails, then everyone.
 
-    py -3.12 test_rails_early.py
+    python3.12 test_rails_early.py
 
 The stage order with _rounds stubbed (no board): the rails are the non-plane nets drawn at
 least RAIL_W_MIN wide (a 4.0 mm plane net and a 0.39 mm signal are not), negotiated alone and

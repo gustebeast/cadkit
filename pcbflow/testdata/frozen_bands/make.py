@@ -1,7 +1,7 @@
 """Builds b.kicad_pcb / b.kicad_pro / b.board.json: the frozen-band router fixture
 (test_router_frozen_edge.py, test_router_frozen_neighbour.py). KiCad python:
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" make.py
+    python3.12 ../kicad.py make.py
 
 A 30 x 20 mm two-layer board, every band a pour zone NAMED "frozen" (pour_around's own name):
   * BAND on B.Cu: a 1.45 mm band at 30 degrees from (4, 4) to (20, 13.24) -- off-axis, so its

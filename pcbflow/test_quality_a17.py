@@ -1,6 +1,6 @@
 """A17's fail harness: break a real board's connector labels on purpose.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/test_quality_a17.py \
+    python3.12 cadkit/kicad.py cadkit/pcbflow/test_quality_a17.py \
         elec/out/<board>
 
 A17 says every connector carries its designator, a name for every way and a way-1 mark on

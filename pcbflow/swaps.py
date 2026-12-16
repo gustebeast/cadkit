@@ -6,8 +6,8 @@ it to flow/pin_swaps.json every time; nothing carried it, so the only way into t
 hand edit of the generator -- and the one hand edit made skipped the A/B that swap_plan's own note asks
 for (W48k, 2026-11-19: the same swap routed worse on its seed). This file is the path:
 
-    py -3.12 swaps.py list RUN_DIR...                       every run's proposals, grouped, with gains
-    py -3.12 swaps.py accept RUN_DIR ACCEPTED.json BOARD --why TEXT [--refs FL3,FL4]
+    python3.12 swaps.py list RUN_DIR...                       every run's proposals, grouped, with gains
+    python3.12 swaps.py accept RUN_DIR ACCEPTED.json BOARD --why TEXT [--refs FL3,FL4]
                                                             record a run's proposal as accepted (after
                                                             its route A/B), with the nets it moves
 

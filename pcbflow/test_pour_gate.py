@@ -1,6 +1,6 @@
 """pour_gate: a pour leg cut before the router is named, with its cutter (brain_board fold15/16, 2026-11-28).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_pour_gate.py
+    python3.12 ../kicad.py test_pour_gate.py
 
 No board: a synthetic two-layer board, net A's pads at x 0 and 10 under one F.Cu pour.
 1. A frozen-style net-B track across the pour at x 5: one POUR CUT, naming B's track, at x ~5.

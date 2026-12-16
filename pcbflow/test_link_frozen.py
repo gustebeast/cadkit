@@ -1,6 +1,6 @@
 """link_close_gaps keeps off other nets' frozen bands (brain_board rPS_11a1, 2026-11-21).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_link_frozen.py <pcbflow dir> <stem>
+    python3.12 ../kicad.py test_link_frozen.py <pcbflow dir> <stem>
 
 On a finished brain board: the GND tracks the post-route island repair laid through
 +24V_LED's frozen F.Cu band are removed, the repair runs again, and no foreign track may come

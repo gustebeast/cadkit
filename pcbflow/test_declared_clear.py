@@ -1,6 +1,6 @@
 """layout._declared_copper_clear meets declared copper against declared copper (2026-11-22).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_declared_clear.py [<run dir holding
+    python3.12 ../kicad.py test_declared_clear.py [<run dir holding
         output_board.unrouted.kicad_pcb, e.g. rPS_11k1>]
 
 1. SYNTHETIC: two nets' declared tracks laid in ONE batch, 0.10 mm apart edge to edge (U205's

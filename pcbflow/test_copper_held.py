@@ -1,6 +1,6 @@
 """place_intent.unheld_copper: declared copper rides on held parts only (brain_board fold17, 2026-11-28).
 
-    py -3.12 test_copper_held.py
+    python3.12 test_copper_held.py
 
 No board. U36's eco copper ("on" U36.5) with:
 1. no hold on U36: one line naming U36.5, U36 and the copper's key;

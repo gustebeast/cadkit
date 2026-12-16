@@ -1,6 +1,6 @@
 """A16's fail harness: break a real board on purpose and check the rule says so.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/test_quality_a16.py \
+    python3.12 cadkit/kicad.py cadkit/pcbflow/test_quality_a16.py \
         elec/out/main
 
 A gate nobody has seen FAIL is a gate nobody has tested. A16 is the rule that says every

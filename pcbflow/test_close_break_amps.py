@@ -1,6 +1,6 @@
 """close_last sizes each break by the stated current crossing it (brain_board fold7d, 2026-11-26).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_close_break_amps.py
+    python3.12 ../kicad.py test_close_break_amps.py
 
 The fold7d shapes, islands stubbed: VIN_BRAIN's cap / TVS / sense branches carry 0 A though the
 net's biggest path is 6.5 A; +5V_CM5's U221.6 -> J201 path (4 A) crosses BOTH breaks round the

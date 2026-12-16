@@ -1,7 +1,7 @@
 """The router's frozen-band wall measures to the band's EDGE, not its nearest cell centre
 (brain_board fold10, 2026-11-26; cadkit f857524).
 
-    py -3.12 test_router_frozen_edge.py
+    python3.12 test_router_frozen_edge.py
 
 fold10 routed two CM5_PWRBTN vias (r 0.3) 0.778 mm from +5V_CM5's B.Cu band outline, where the
 wall promises r + zc = 0.8: model.frozen_d was measured cell centre to cell centre, and the

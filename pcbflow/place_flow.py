@@ -1,6 +1,6 @@
 """place_flow.py: a fresh board, end to end, from its intent (PLACEMENT.md, "Writing intent").
 
-    py -3.12 place_flow.py <dir> <intent.json> [--no-auto] [--soft-forbid] [--skip-finish] [--fold-post]
+    python3.12 place_flow.py <dir> <intent.json> [--no-auto] [--soft-forbid] [--skip-finish] [--fold-post]
 
 <dir> holds ONE board: <stem>.net, <stem>.board.json (the notes -- outline, cutouts, pairs,
 layers; any placements in it are kept only for parts nothing else places, i.e. the

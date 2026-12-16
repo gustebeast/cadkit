@@ -1,6 +1,6 @@
 """Route a board, then hand the router's own failures back to the generator.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/finish.py elec/out/optical
+    python3.12 cadkit/kicad.py cadkit/pcbflow/finish.py elec/out/optical
 
 ⚠ THIS EXISTS BECAUSE PRE-LAYING COPPER IS A TRADE, NOT AN IMPROVEMENT, and the trade
 only pays on the nets the router cannot do. Measured on three boards, freezing every
@@ -47,11 +47,11 @@ _REMOVED = []
 HERE = os.path.dirname(os.path.abspath(__file__))
 CADKIT = os.path.dirname(HERE)
 PY = sys.executable
-# kicad-cli sits beside the interpreter this runs under (<KiCad>/bin); $KICAD_CLI overrides
-KICAD_CLI = os.environ.get("KICAD_CLI") or next(
-    (p for p in (os.path.join(os.path.dirname(os.path.abspath(sys.executable)), n)
-                 for n in ("kicad-cli.exe", "kicad-cli")) if os.path.isfile(p)),
-    r"C:/Program Files/KiCad/10.0/bin/kicad-cli.exe")
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import kicad_env  # noqa: E402
+
+KICAD_CLI = kicad_env.kicad_cli()
 
 
 def project_dir(stem):
@@ -449,7 +449,7 @@ def _check_fresh(stem):
                 "%s is NEWER than %s.\n"
                 "finish.py does not run the generator, so routing now would measure the "
                 "PREVIOUS placements and report it as a result. Run:\n"
-                "    py -3.12 %s"
+                "    python3.12 %s"
                 % (os.path.relpath(src), os.path.basename(stem) + ext,
                    os.path.relpath(src)))
 
@@ -983,11 +983,11 @@ def finish(stem, rounds=1, keep_route=False):
     # interpreter from PY, and a LOUD message if none of them works. Silence here is the
     # failure mode this whole note is about.
     # The CAD check runs under the project's CAD interpreter (CadQuery), not this one:
-    # $CAD_PYTHON, else the usual launchers in turn.
+    # $CAD_PYTHON, else the one kicad_env finds.
     _name = os.path.basename(stem)
     _chk = _step("cad_geom_check.py", stem)
     _cqs = ([[os.environ["CAD_PYTHON"]]] if os.environ.get("CAD_PYTHON")
-            else [["py", "-3.12"], ["python3"], ["python"]])
+            else [kicad_env.cad_python()])
     # a SCRATCH project (not inside a repo: no <parent>/.git, file or folder) has no CAD to
     # compare: the check would read the scratch placement against the repo's committed
     # geometry and call every moved part a disagreement. Said in the last line, not counted

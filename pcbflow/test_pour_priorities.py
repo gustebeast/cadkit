@@ -1,6 +1,6 @@
 """A declared pour priority is a fixed point: undeclared pours number BELOW it, never over it.
 
-    py -3.12 test_pour_priorities.py
+    python3.12 test_pour_priorities.py
 
 place_flow.pour_priorities on stub zone lists (no board): the brain_board fold6 case (BST_LMID
 declared 11, then BST_SW and +24V undeclared -- they come out 1 and 2, below 11, in rule order,

@@ -1,6 +1,6 @@
 """A footprint's copper graphic is copper to the router (brain_board fold11, 2026-11-26).
 
-    py -3.12 test_router_fp_copper.py [<dir holding fold11's placed board as b.kicad_pcb /
+    python3.12 test_router_fp_copper.py [<dir holding fold11's placed board as b.kicad_pcb /
         b.kicad_pro / b.board.json (the .unrouted board)>]
 
 NT22's net-tie bridge is an fp_poly on F.Cu, not a pad. The model read pads only, so a PB_VCC

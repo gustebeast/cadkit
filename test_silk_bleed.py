@@ -1,6 +1,6 @@
 """kicad_silk: the last run's ink-bleed rims all leave the board, grouped or not; a logo stays.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_silk_bleed.py
+    python3.12 ../kicad.py test_silk_bleed.py
 
 A synthetic board file: four rims (a 2 mm square ring 0.015 mm wide, as add_bleed lays round
 a glyph), two in a bleed group and two loose -- what a run used to leave behind -- plus a

@@ -1,6 +1,6 @@
 """Overlapping legs of one rail become one pour (brain_board fold13, 2026-11-27).
 
-    py -3.12 test_pour_union.py
+    python3.12 test_pour_union.py
 
 fold13: V5_PRE's In3 legs L1.2-U211.1-U215.3 and U211.1-U36.5-R98.1 (width 1.8) met at U211.1,
 both priority 3 -- DRC zones_intersect, and close_last left V5_PRE open. fold13's pin positions,

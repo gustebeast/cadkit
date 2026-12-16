@@ -1,6 +1,6 @@
 """Find a legal via + two-track path to close one stubborn net, on a ROUTED board.
 
-    py -3.12 cadkit/pcbflow/repair_search.py elec/out/optical +3V3A U2 4
+    python3.12 cadkit/pcbflow/repair_search.py elec/out/optical +3V3A U2 4
 
 ⚠ WHY THIS IS A FILE AND NOT A SCRIPT IN A COMMENT. The same search was written inline
 four times in one session and got a different answer each time, because each version

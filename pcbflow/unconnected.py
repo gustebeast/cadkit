@@ -1,6 +1,6 @@
 """unconnected.py BOARD.kicad_pcb [...]: KiCad's own count of unconnected joins (ratsnest lines) per board.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" unconnected.py a.kicad_pcb b.kicad_pcb
+    python3.12 ../kicad.py unconnected.py a.kicad_pcb b.kicad_pcb
 
 One line a board: "<path> <count>". ab_judge reads it when a run's log carries no router
 joins_open: a place_flow --no-score run never runs router/score.py, so every A/B of finished

@@ -1,6 +1,6 @@
 """Netlist + placement -> a .kicad_pcb with every part already where it belongs.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/layout.py elec/out/can_tee
+    python3.12 cadkit/kicad.py cadkit/pcbflow/layout.py elec/out/can_tee
 
 RUNS UNDER KICAD'S OWN PYTHON, not the project's 3.12: it needs `pcbnew`, which
 ships only inside the KiCad install. That is also why it talks to the rest of
@@ -63,14 +63,9 @@ def project_dir(stem=None):
 
 
 def _kicad_footprints():
-    """KiCad's own footprint tree: the env var KiCad itself honours, else beside the
-    interpreter this is running under (<KiCad>/bin/python.exe -> <KiCad>/share/kicad)."""
-    env = os.environ.get("KICAD10_FOOTPRINT_DIR")
-    if env:
-        return env
-    guess = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(sys.executable))),
-                         "share", "kicad", "footprints")
-    return guess if os.path.isdir(guess) else r"C:\Program Files\KiCad\10.0\share\kicad\footprints"
+    """KiCad's own footprint tree (kicad_env: the env var KiCad itself honours comes first)."""
+    import kicad_env
+    return kicad_env.kicad_share("footprints")
 
 
 # KiCad's library first, then the PROJECT's own `footprints/` folder (each `<lib>.pretty`

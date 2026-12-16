@@ -26,20 +26,16 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
-# kicad-cli sits beside the interpreter this runs under (<KiCad>/bin); $KICAD_CLI overrides
-KICAD_CLI = os.environ.get("KICAD_CLI") or next(
-    (p for p in (os.path.join(os.path.dirname(os.path.abspath(sys.executable)), n)
-                 for n in ("kicad-cli.exe", "kicad-cli")) if os.path.isfile(p)),
-    r"C:/Program Files/KiCad/10.0/bin/kicad-cli.exe")
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import kicad_env  # noqa: E402
+
+KICAD_CLI = kicad_env.kicad_cli()
 
 
 def _scipy_py():
     """A python with numpy + scipy for widepath (KiCad's has none)."""
-    if os.environ.get("CADKIT_SCIPY_PY"):
-        return [os.environ["CADKIT_SCIPY_PY"]]
-    if shutil.which("py"):
-        return [shutil.which("py"), "-3.12"]
-    return [shutil.which("python3") or "python"]
+    return kicad_env.cad_python()
 
 
 def board_hash(stem):

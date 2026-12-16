@@ -1,6 +1,6 @@
 """A35: the board declares how it is held, and the least hardware does it (owner 2026-12-03).
 
-    PYTHONPATH=<headless> "C:/Program Files/KiCad/10.0/bin/python.exe" \
+    PYTHONPATH=<headless> python3.12 cadkit/kicad.py \
         cadkit/pcbflow/test_quality_a35.py <stem of any routed board>
 
   0  no mounting                       -> one hard FAIL

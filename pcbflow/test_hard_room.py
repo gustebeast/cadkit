@@ -1,6 +1,6 @@
 """A hard satellite with no room moves what holds it (brain_board po18, 2026-11-26).
 
-    py -3.12 test_hard_room.py
+    python3.12 test_hard_room.py
 
 C3 (U5's VIN cap, hard 2.55 mm to U5.2 and U5.1) found NO ROOM: U5 was first dropped with
 those pins facing the board edge, C3 was skipped, and after the local pass turned U5 its soft

@@ -1,4 +1,4 @@
-"""build_stamp: a board says when its inputs moved on, by hash.  py -3.12 test_build_stamp.py
+"""build_stamp: a board says when its inputs moved on, by hash.  python3.12 test_build_stamp.py
 
 A fake project (elec/x.py, elec/out/x.board.json / .net): stamped it reads current; the
 generator edited -> STALE (source); the notes regenerated -> STALE (notes); an ECO's own

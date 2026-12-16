@@ -1,6 +1,6 @@
 """`access` holds its room in placement, not only in the score (2026-11-22).
 
-    py -3.12 test_access_grow.py
+    python3.12 test_access_grow.py
 
 brain_board sqah: hard access on seven test pads placed cell for cell like soft. 1. grow_access gives
 a test pad a courtyard holding its tool circle (radius >= tool_d / 2 round the pad); 2. it is

@@ -1,6 +1,6 @@
 """M30: the cheaper assembly tier takes a limited number of extended part TYPES.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/test_quality_tier.py
+    python3.12 cadkit/kicad.py cadkit/pcbflow/test_quality_tier.py
 
   1  80 extended types, all on top, green  -> economic; costed economic is no finding
   2  81 extended types                     -> standard; costed economic is a finding

@@ -1,6 +1,6 @@
 """A board's pour clearance is a choice, never KiCad's silent 0.5 mm default (lead, 2026-11-24).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_zone_clearance_required.py
+    python3.12 ../kicad.py test_zone_clearance_required.py
 
 brain_board lost output_panel's 0.2 in a merge and ran every pour at 0.5 with no word said
 (layout.zone_clearance_check says what that cost). On a scratch project (elec/ + out/):

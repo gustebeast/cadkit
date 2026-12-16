@@ -3,8 +3,8 @@
 COPY THIS FILE TO YOUR PROJECT AS `elec/cad_geom_check.py`. `pcbflow/finish.py` runs it as
 its last step (under your CAD Python), and your build gate should too:
 
-    py -3.12 elec/cad_geom_check.py            # every board
-    py -3.12 elec/cad_geom_check.py blinky     # one
+    python3.12 elec/cad_geom_check.py            # every board
+    python3.12 elec/cad_geom_check.py blinky     # one
 
 THE ONE THING TO EDIT is `_cad()`: return the solid YOUR ASSEMBLY places for that board --
 the function the build calls, in whatever frame it builds it. As shipped it returns

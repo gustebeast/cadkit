@@ -1,6 +1,6 @@
 """route.widen_necks never widens a track into another net's frozen band (2026-11-22).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_widen_band.py <dir holding rPS_sqe1's
+    python3.12 ../kicad.py test_widen_band.py <dir holding rPS_sqe1's
         UNROUTED board as b.kicad_pcb / b.kicad_pro / b.board.json>
 
 rPS_sqe1 (brain_board, sqahe placement): layout laid the declared +5V_CM5 B.Cu run

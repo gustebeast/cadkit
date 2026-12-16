@@ -1,6 +1,6 @@
 """Window re-seat intent: keep a finished placement, free only the small parts inside some windows.
 
-    py -3.12 window_intent.py BASE.json SRC_DIR OUT.json --win x0,x1,y0,y1 [--win ...]
+    python3.12 window_intent.py BASE.json SRC_DIR OUT.json --win x0,x1,y0,y1 [--win ...]
         [--small 8] [--keep-net OSC_IN --keep-net OSC_OUT] [--keep-prefix Y]
 
 BASE.json  the intent rules to start from. Holds marked "transient" (a previous window round's) are

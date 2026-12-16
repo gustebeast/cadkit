@@ -1,6 +1,6 @@
 """A16 net-tie inheritance: a net joined through a net tie (NT*) takes its parent's net_volts.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/test_quality_a16_ties.py \
+    python3.12 cadkit/kicad.py cadkit/pcbflow/test_quality_a16_ties.py \
         <stem of a board with a Kelvin tie, e.g. the brain board: PB_VCC -NT- PB_VCC_K>
 
   0  as declared (parent only)          -> the tied net passes, "inherited from <parent>

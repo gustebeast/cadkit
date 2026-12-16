@@ -1,6 +1,6 @@
 """drop_redundant_pad_vias never removes a via its net needs, slack or no slack (brain_board vip, 2026-11-24).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_pad_via_baseline.py <run dir holding
+    python3.12 ../kicad.py test_pad_via_baseline.py <run dir holding
         output_board.kicad_pcb (brain_board vip_s2)>
 
 Both vip seeds lost 72 in-land vias to this pass, and the nets they sat in (AUDIO_SEL, BST_VCC,

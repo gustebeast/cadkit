@@ -1,4 +1,4 @@
-"""Draws the viewer's icon, desktop/icon.ico (py -3.12 tools/gen_icon.py; needs Pillow).
+"""Draws the viewer's icon, desktop/icon.ico (python3.12 tools/gen_icon.py; needs Pillow).
 
 A cube seen from a corner, its three faces three shades of the viewer's blue, on the
 viewer's dark backdrop with rounded corners: three flat shapes, so that it is still a

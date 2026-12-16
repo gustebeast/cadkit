@@ -241,7 +241,7 @@ Use: `routability(router)` after `build_nets(pours=m.fills)`, about 1-3 s a boar
 prune a placement set before `router/score.py` spends a route on the survivors. The router's
 own corridor pass keeps UTIL 1.0.
 
-**`router/score.py` is that score (2026-11-10).** `py -3.12 router/score.py <stem>... [--jobs N]`
+**`router/score.py` is that score (2026-11-10).** `python3.12 router/score.py <stem>... [--jobs N]`
 routes each placed board router-alone, a process each, and prints one JSON line a board sorted by
 `key` = (open, pair faults, islands, uncoupled mm, contention, vias, length). For a small fixed
 candidate set inside a placement search -- a few boards, minutes -- not a sweep. Checked:
@@ -365,4 +365,4 @@ everywhere). Optical = the 12 `rank/v100-v111` variants unless a board is named.
 ## Runtime
 
 Python 3.12 + numpy + numba (installed 2026-11-08). The finish chain runs steps under
-KiCad's Python; `ownroute.py` re-runs itself under `py -3.12` for the compiled core.
+KiCad's Python; `ownroute.py` re-runs itself under `python3.12` for the compiled core.

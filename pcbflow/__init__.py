@@ -11,7 +11,7 @@ Python. It describes the circuit with SKiDL and the board with a `BOARD_NOTES` d
 
 Then one command, under KiCad's own Python, does the rest:
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/pcbflow/finish.py elec/out/<board>
+    python3.12 cadkit/kicad.py cadkit/pcbflow/finish.py elec/out/<board>
 
     (fab_package.py   the order package: gerbers, drill, BOM, CPL -- driven by your elec/fab.py)
     layout.py         netlist + notes -> <board>.kicad_pcb, every part placed, planes
@@ -40,9 +40,8 @@ may be ORDERED only at `quality: 0 FAIL, 0 OPEN`.
 These files are SCRIPTS that import each other by bare name from this folder; run them by
 path. Only `gen` and `netcheck` are meant to be imported (`from cadkit.pcbflow import gen`).
 
-NEEDS, per machine: KiCad 10 (its python.exe and kicad-cli), a Java 25 runtime and
-freerouting.jar at %LOCALAPPDATA%\\Programs\\freerouting\\ (or $FREEROUTING_JAR), and
-SKiDL in the CAD Python (`pip install skidl`).
+NEEDS, per machine: KiCad 10 (kicad_env.py finds its Python and kicad-cli), for route.py a Java 25
+runtime and freerouting.jar (PCB_README.md says where, or $FREEROUTING_JAR), and SKiDL in the CAD Python (`pip install skidl`).
 
 PROVENANCE. This pipeline was built on a fourteen-board instrument and its comments keep
 the case histories that shaped each rule -- "the optical board", "output_panel",

@@ -17,7 +17,7 @@ version, and which zones are being filled. A stale hit would lay the wrong pour,
 worse than jitter, so nothing is left out of the key to save time (a key costs a save,
 ~0.1 s on brain_board).
 
-THE STORE is %LOCALAPPDATA%/pcbflow/fillcache (or $PCBFLOW_FILL_CACHE), one compressed
+THE STORE is %LOCALAPPDATA%/pcbflow/fillcache (Linux: ~/.cache/pcbflow/fillcache; or $PCBFLOW_FILL_CACHE), one compressed
 file per key, bounded by FILL_CACHE_MB: the least recently used entries go first.
 """
 from __future__ import annotations
@@ -37,8 +37,8 @@ STATS = {"hit": 0, "miss": 0}
 
 
 def _store():
-    d = os.environ.get("PCBFLOW_FILL_CACHE") or os.path.join(
-        os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(), "pcbflow", "fillcache")
+    import kicad_env
+    d = os.environ.get("PCBFLOW_FILL_CACHE") or kicad_env.state_dir("pcbflow", "fillcache")
     os.makedirs(d, exist_ok=True)
     return d
 

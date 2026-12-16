@@ -1,6 +1,6 @@
 """Gate on the viewer's part DESCRIPTIONS, and every cable's length in one.
 
-    py -3.12 cadkit/tools/check_cable_descriptions.py     # from a project root; exit 0 = holds
+    python3.12 cadkit/tools/check_cable_descriptions.py     # from a project root; exit 0 = holds
 
 Draws a cable of each kind cadkit.cables makes, plus a part that is not one, sends them the
 way a build does -- saved to an assembly STEP and read back by name, the trip on which both

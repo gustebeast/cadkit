@@ -7,8 +7,13 @@ CAD / 3D-printing work in any project that vendors cadkit.** For a NEW project, 
 the `parametric-3d-printing` skill and copy a reference project (`retractable-cable-spool/`
 is canonical).
 
-Commands below use **`py -3.12`** (Windows). On macOS/Linux use **`python3.12`** — the
-module paths and everything else are identical.
+Commands below say **`python3.12`**: the project's Python, whatever the system. On Windows,
+where only the launcher is installed, read it as `py -3.12`; everything else is identical.
+Scripts that start Python themselves use `sys.executable`, and the ones that need KiCad's
+(they `import pcbnew`) are run as `python3.12 cadkit/kicad.py <script> [arguments]`, which
+finds KiCad on any system (`cadkit/pcbflow/kicad_env.py`; on its own it says what it found).
+**One code path for both systems**: no `C:/...` in a script, no second copy of it for Linux.
+On Linux, `cadkit/tools/setup_linux.sh` makes the Python environment and the `python3.12` command.
 
 ## Skills & shared code
 Two layers of reusable capability back a cadkit project:
@@ -87,7 +92,7 @@ Two layers of reusable capability back a cadkit project:
   consumer has been re-pulled. So: edit the **canonical** repo (the `../cadkit`
   sibling, upstream github.com/gustebeast/cadkit), commit there, then run the one
   command that does the whole fan-out:
-  `py -3.12 ../cadkit/tools/propagate.py` — it pushes canonical to the upstream and
+  `python3.12 ../cadkit/tools/propagate.py` — it pushes canonical to the upstream and
   re-pulls the subtree into every sibling project that vendors cadkit (dirty repos
   are skipped and reported; exit code = consumers not in sync, so 0 = all current;
   `--dry-run` previews). **Never hand-edit a project's vendored `cadkit/`** and
@@ -95,7 +100,7 @@ Two layers of reusable capability back a cadkit project:
   step IS the drift. (Read `cadkit/README.md` → "Changing cadkit" for the details.)
 
 ## The build loop
-Build with `py -3.12 -m src.build` from the project folder. That builds every part
+Build with `python3.12 -m src.build` from the project folder. That builds every part
 (print STEPs only for what is queued in step_files/, see STEP conventions) **and** refreshes the model in the web viewer via `show()` — no separate
 launch step, no Onshape.
 
@@ -124,14 +129,19 @@ automatically (a project's own line outranks it — it knows the spare and the l
 `show()` never raises — viewer trouble
 can't break a build. Each project (and each worktree) is served on its own port, counting
 up from 8137; the run prints the URL. To reopen the last model without building:
-`py -3.12 -m cadkit.web.view` from the project folder -- which is all a project's root
-`View Assembly.cmd` (the double-click target) does:
+`python3.12 -m cadkit.web.view` from the project folder -- which is all a project's root
+`View Assembly.cmd` (Windows) and `View Assembly.sh` (Linux), the double-click targets, do:
 
 ```bat
 @echo off
 REM Double-click to open this project's last-built model in the web viewer.
 cd /d "%~dp0"
 py -3.12 -m cadkit.web.view
+```
+```sh
+#!/bin/sh
+# Double-click to open this project's last-built model in the web viewer.
+cd "$(dirname "$0")" && exec python3.12 -m cadkit.web.view
 ```
 
 **The page:** click selects (shift adds), `x` hide, `i` isolate, `u` show all, `z` zoom,
@@ -143,9 +153,9 @@ down by itself on a device that cannot hold 60 fps. RAY TRACING IS THE DESKTOP A
 a browser cannot reach a card's ray-tracing hardware, so the page only says where to get it.
 
 **The same viewer as a desktop window, path traced throughout:**
-`py -3.12 -m cadkit.web.desktop` (Windows). It shows the SAME page, see-through, over a
+`python3.12 -m cadkit.web.desktop` (Windows and Linux). It shows the SAME page, see-through, over a
 path tracer of its own (`cadkit/desktop`, Rust on wgpu, the card's ray-tracing hardware
-through DirectX 12 or Vulkan): the page stays the whole of the UI (it picks, measures and
+through DirectX 12 or Vulkan on Windows, Vulkan on Linux): the page stays the whole of the UI (it picks, measures and
 lists on the model as ever, and tells the tracer the camera, what is hidden, selected,
 posed and cut) and draws the model itself only in a browser. So a control added to the
 page works in both, and only what changes THE PICTURE needs a word to the tracer
@@ -177,7 +187,7 @@ web site, which is how a project publishes its model (GitHub Pages serves it as 
   2026-12-03): `<main worktree>/step_files/`, through `cadkit.print_queue`. The folder
   sits EMPTY. When the user asks for a print, write it there and it is registered in
   `step_files/queue.json` with the worktree that wrote it; the user tests it; once they
-  confirm it, `py -3.12 -m cadkit.print_queue done <file>` deletes it, and it stays gone
+  confirm it, `python3.12 -m cadkit.print_queue done <file>` deletes it, and it stays gone
   until someone asks again. A build writes NO part STEPs by default: it deletes every
   file in step_files/ with no entry (`print_queue.sweep`) and rewrites only the entries
   ITS OWN worktree made, so agents queue test pieces side by side without deleting or
@@ -194,7 +204,7 @@ web site, which is how a project publishes its model (GitHub Pages serves it as 
   once go in ONE plate file** (`export_plate`): each part in its own print pose, laid
   out on the bed (235 x 250 usable), each its own top-level object named after it, so
   the slicer can print by object. Parts in more than one material: prefix `mixed-`.
-  `py -3.12 -m cadkit.print_queue list` shows what is queued and who asked.
+  `python3.12 -m cadkit.print_queue list` shows what is queued and who asked.
 - **EVERY printed part DECLARES its print orientation — required, never
   defaulted** (user, cable-spool #1070). A part's bed face is a fact about the
   part; state it ONCE, as a `PrintOrientation` with the REASON for it, and both
@@ -331,8 +341,8 @@ pool). Each project adds a thin `tools/check_overlaps.py` that supplies its part
 designed contacts, then calls `overlap_check.run(components, intended)`:
 
 ```
-py -3.12 -m tools.check_overlaps        # exit code = unintended pairs; 0 = clean
-py -3.12 -m tools.check_overlaps --all  # also list the intended contacts
+python3.12 -m tools.check_overlaps        # exit code = unintended pairs; 0 = clean
+python3.12 -m tools.check_overlaps --all  # also list the intended contacts
 ```
 
 **Know what a standalone gate run actually costs.** The time the gate prints is
@@ -639,7 +649,7 @@ reuse the numbers; none of those was printed.
 
 ## The slicer is the oracle for what prints
 
-`py -3.12 -m cadkit.slicer_check part.step --up 0,0,1` slices a part in its print pose with the real
+`python3.12 -m cadkit.slicer_check part.step --up 0,0,1` slices a part in its print pose with the real
 slicer, headless, on the user's own presets, and reports where the beads differ from the model, layer
 by layer, ranked by error volume. Fix print accuracy only where this shows error, and re-slice to
 prove the error dropped. `thin_sites` and `Printed` are hints: on the sample parts (`--test`) a 0.5
@@ -718,15 +728,15 @@ told you, then follow that block:**
 
 **► You were told you're a SUB-AGENT / contributor.** You are NOT the lead. Before
 editing anything:
-1. `py -3.12 cadkit/tools/agent_sync.py join <name>` (name = your task, e.g. `pedal`),
+1. `python3.12 cadkit/tools/agent_sync.py join <name>` (name = your task, e.g. `pedal`),
    then `cd` into the worktree it prints. Do ALL your work there — a separate
    directory, so you never collide with the lead. (If you already had uncommitted
    work in the lead's main dir, `git stash` it BEFORE `join`, then `git stash pop`
    once you're in your worktree — that carries it over without losing anything.)
 2. **You own a PORTION, and you render it to YOUR OWN page.** Claim it once:
-   `py -3.12 cadkit/tools/agent_sync.py scope --set src.<your_module> [--attr assembly]
+   `python3.12 cadkit/tools/agent_sync.py scope --set src.<your_module> [--attr assembly]
    [--replaced <prefix>,] [--note "one line"]`, and see everyone's with `scope`.
-   Then iterate with `py -3.12 cadkit/tools/agent_sync.py view` — it rebuilds YOUR
+   Then iterate with `python3.12 cadkit/tools/agent_sync.py view` — it rebuilds YOUR
    portion and takes everything else AS THE LEAD LAST BUILT IT, into your worktree's
    own viewer page (its own port; the run prints the URL, and an open page reloads
    itself); add `--gate` to check it in ~30 s. Seconds, not minutes, and no build of
@@ -795,7 +805,7 @@ editing anything:
    summary rather than shipping it silently — the lead's build is a real failure
    check, but only for import/geometry errors, not for your design intent.
 3. **`sync` BEFORE you start each task — not only between rounds.** Run
-   `py -3.12 cadkit/tools/agent_sync.py sync` to pull the lead's latest `main` into
+   `python3.12 cadkit/tools/agent_sync.py sync` to pull the lead's latest `main` into
    your branch *before you edit anything*, every round. The lead is landing commits
    the whole time (its own work AND other contributors'); if you branch or keep
    working from a **stale `main`**, your next `submit` is built on old code — it
@@ -803,7 +813,7 @@ editing anything:
    into a painful conflict resolution (or, worse, a clean-looking auto-merge that
    quietly rolls their tuning back). A stale base is the #1 cause of merge pain
    here. So: **`sync` → edit → verify → `submit`**, and `sync` again next round.
-4. Hand off: `py -3.12 cadkit/tools/agent_sync.py submit "<summary>"` — commits your
+4. Hand off: `python3.12 cadkit/tools/agent_sync.py submit "<summary>"` — commits your
    branch and files a merge request. That request itself wakes the lead, so you
    don't ping anyone. Then loop back to step 3 (`sync` first!) for the next round.
 5. **Ask questions DIRECTLY — the lead is not a relay.** A merge request carries
@@ -825,7 +835,7 @@ another agent alongside you). Keep working in the main worktree on `main`. You O
 the build and the whole-model page — the ONLY chat that runs `src.build`. To
 take contributors' work **hands-free**:
 1. Arm the notifier, in the **BACKGROUND**:
-   `py -3.12 cadkit/tools/agent_sync.py watch`  (run_in_background). It blocks until
+   `python3.12 cadkit/tools/agent_sync.py watch`  (run_in_background). It blocks until
    a request lands, prints it and exits — and the harness noticing that TRACKED task
    exit is what re-invokes you. **Re-arm after each wake.** That is inherent, not a
    rough edge: a listener must exit to wake anyone, and only a task the harness
@@ -893,7 +903,7 @@ Rules that keep it from clobbering:
   contributor who changes a shared util just commits `cadkit/*` and `submit`s like any
   other change — the lead `take`s it normally. Once merged, that util change
   lives only in this project's vendored copy until the lead PROPAGATES it to the other
-  projects — the lead runs `py -3.12 ../cadkit/tools/propagate.py` (pushes canonical,
+  projects — the lead runs `python3.12 ../cadkit/tools/propagate.py` (pushes canonical,
   re-pulls every consumer; see the "Changing a shared util" bullet up top). Do this
   before considering a shared-code change finished — an un-propagated util is drift
   waiting to bite.

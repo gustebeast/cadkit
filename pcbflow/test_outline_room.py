@@ -1,6 +1,6 @@
 """Post-route copper keeps the board's copper-to-edge clearance (brain_board fold11, 2026-11-26).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_outline_room.py
+    python3.12 ../kicad.py test_outline_room.py
 
 A GND via landed 0.311 mm from J7's notch wall (x 109.5), its copper 0.011 mm off the edge, with
 its tracks (DRC copper_edge_clearance x3). The router knew the edge; the via placers that run

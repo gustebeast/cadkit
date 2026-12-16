@@ -1,6 +1,6 @@
 """place_flow warns on a tight rule that cannot act, and on an unmet one (2026-11-22).
 
-    py -3.12 test_tight_warns.py
+    python3.12 test_tight_warns.py
 
 brain_board so_ovw8: U21_OVLO's tight named only U221 and two pin satellites (R319 / R320, small
 parts with a `near` to U221.2); weight 2 and 8 placed identically, 5.7 mm against 3. 1. that shape

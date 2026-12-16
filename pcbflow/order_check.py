@@ -1,6 +1,6 @@
 """The order-day facts about a board's parts, read off the fab's own catalogue.
 
-    py -3.12 cadkit/pcbflow/order_check.py elec/out/<board> [--builds N]
+    python3.12 cadkit/pcbflow/order_check.py elec/out/<board> [--builds N]
 
 Writes <stem>.order.json: for every BOM row (the same rows fab_package writes), the code
 ordered, the part the catalogue says that code IS, its stock today against what an order

@@ -1,6 +1,6 @@
 """close_last's clock counts its child processes' CPU (brain_board fold13 / fold15_s1, 2026-11-27).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_close_clock.py
+    python3.12 ../kicad.py test_close_clock.py
 
 fold15_s1: "close_last: out of time after 600 s" on an attempt finish timed at 1268 s -- the
 pour guard's widepath.py subprocess ran 668 s that process_time never saw, and finish's

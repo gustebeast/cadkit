@@ -1,6 +1,6 @@
 """Satellite seating and the stranding summary (lead 2026-11-22).
 
-    py -3.12 test_seat_order.py
+    python3.12 test_seat_order.py
 
 1. A HARD satellite seats before its soft siblings (place_init seat()): brain_board sw1,
    U205's hard VIN cap C218 found NO ROOM after its soft siblings took the pin's patch.

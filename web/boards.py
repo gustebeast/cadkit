@@ -69,6 +69,8 @@ import urllib.request
 
 import numpy as np
 
+from cadkit.pcbflow import kicad_env
+
 MODEL_TOLERANCE = 0.03        # chord error for a component model: parts are small
 from . import parts as WP
 
@@ -88,10 +90,8 @@ def _model_dirs():
     for k, v in os.environ.items():
         if k.startswith("KICAD") and k.endswith("_3DMODEL_DIR") and os.path.isdir(v):
             out[k] = v
-    cands = (glob.glob("C:/Program Files/KiCad/*/share/kicad/3dmodels")
-             + glob.glob("/usr/share/kicad/3dmodels")
-             + glob.glob("/Applications/KiCad/KiCad.app/Contents/SharedSupport/3dmodels"))
-    return out, (sorted(cands)[-1] if cands else None)
+    d = kicad_env.kicad_share("3dmodels")
+    return out, (d if os.path.isdir(d) else None)
 
 
 # ONE MODEL AT A TIME, FROM KICAD ITSELF. The whole library is 3 GB and a project's boards use

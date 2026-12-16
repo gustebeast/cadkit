@@ -19,7 +19,7 @@ the router laid pairs coupled: the score's `uncoupled` is now always 0.
 
 One command runs a board end to end:
 
-    py -3.12 place_flow.py <dir> <intent.json> [--no-auto] [--soft-forbid] [--skip-finish] [--fold-post]
+    python3.12 place_flow.py <dir> <intent.json> [--no-auto] [--soft-forbid] [--skip-finish] [--fold-post]
 
 `<dir>` holds `<stem>.net`, `<stem>.board.json` (the notes: outline, cutouts, slots, pairs,
 layers, `post_route_refs`) and `<stem>.parts.json`. A fresh board needs no layout: when

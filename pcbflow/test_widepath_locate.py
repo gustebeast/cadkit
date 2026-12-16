@@ -1,4 +1,4 @@
-"""widepath.judge says WHERE a WARN / FAIL is (widepath.locate).  py -3.12 test_widepath_locate.py
+"""widepath.judge says WHERE a WARN / FAIL is (widepath.locate).  python3.12 test_widepath_locate.py
 
 The brain_board ec3 case, drawn small: an F strip and a B strip overlap under a via field. The
 vias sit OFF the axis of a track exactly as wide as the need, so the copper around each is

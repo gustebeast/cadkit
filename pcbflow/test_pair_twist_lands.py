@@ -1,6 +1,6 @@
 """A land that offers both pin orders reads straight (brain_board fold13, 2026-11-27).
 
-    py -3.12 test_pair_twist_lands.py
+    python3.12 test_pair_twist_lands.py
 
 fold13 warned TWIST USBB_J FL4 -> J2 and not the identical USBA_J FL3 -> J1: a USB-C receptacle
 carries D+ / D- as A6 / A7 and again as B6 / B7, mirrored, and pair_twists judged ONE 0.5 mm pin

@@ -1,6 +1,6 @@
 """place_cells.py: turn each free-anchor cell to the rotation the ROUTER likes (PLACEMENT.md).
 
-    py -3.12 place_cells.py <dir> <intent.json> [--parts <parts.json>] [--jobs 4]
+    python3.12 place_cells.py <dir> <intent.json> [--parts <parts.json>] [--jobs 4]
 
 <dir> holds one board (<stem>.net, <stem>.board.json with the placements to start from --
 place_init's output); <stem>.parts.json is the parts geometry unless --parts says where.
@@ -215,23 +215,24 @@ def _pour_fails(stem):
     python; its verdict JSON is stamped with the board's hash and reused when the board is the same."""
     import power_gate
     jp = power_gate.json_path(stem, POUR_REPORT)
-    d = None
-    if os.path.exists(jp):
+
+    def verdict():
         try:
-            d = json.load(open(jp, encoding="utf-8"))
-            if d.get("board_sha1") != power_gate.board_hash(stem):
-                d = None
-        except ValueError:
-            d = None
+            with open(jp, encoding="utf-8") as fh:
+                d = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        return d if d.get("board_sha1") == power_gate.board_hash(stem) else None
+
+    d = verdict()
     if d is None:
         subprocess.run([KICAD_PY, "-c",
                         "import sys, os; sys.path.insert(0, %r)\n"
                         "try:\n    import wx; wx.DisableAsserts()\nexcept ImportError:\n    pass\n"
                         "import power_gate; power_gate.run(%r, %r, quiet=True); sys.stdout.flush(); os._exit(0)"
                         % (HERE, stem, POUR_REPORT)], capture_output=True, text=True)
-        try:
-            d = json.load(open(jp, encoding="utf-8"))
-        except (OSError, ValueError):
+        d = verdict()               # (a gate that could not run leaves the old board's file there)
+        if d is None:
             return None
     return {p["name"]: (p.get("width"), p.get("need")) for p in d.get("paths", []) if p.get("verdict") == "FAIL"}
 

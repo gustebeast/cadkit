@@ -1,6 +1,6 @@
 """The router's keep-out field reaches as far as its widest net (brain_board rPS_11a3, 2026-11-22).
 
-    py -3.12 test_router_keepout_reach.py <dir holding rPS_11a3's placed board as b.kicad_pcb /
+    python3.12 test_router_keepout_reach.py <dir holding rPS_11a3's placed board as b.kicad_pcb /
         b.kicad_pro / b.board.json (the .unrouted board: the moat rule area, no routing)>
 
 The keep-out distance field was written only via_r + margin + 1.0 (~1.4 mm) round each rule

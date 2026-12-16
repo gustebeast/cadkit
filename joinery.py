@@ -1958,7 +1958,7 @@ def joint_box_min(tenon, mortise, install="+x", bounded=False, quality=False,
         "side+axial, up+down, axial+up, axial+down)" % kind)
 
 
-# ── Self-test: geometry gates (run `py -3.12 joinery.py`) ────────────────────
+# ── Self-test: geometry gates (run `python3.12 joinery.py`) ────────────────────
 if __name__ == "__main__":
     import sys
 

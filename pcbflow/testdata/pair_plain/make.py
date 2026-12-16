@@ -1,7 +1,7 @@
 """Builds b.kicad_pcb / b.kicad_pro / b.board.json: the declared-pair router fixture
 (test_router_pair_plain.py). KiCad python:
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" make.py
+    python3.12 ../kicad.py make.py
 
 A 20 x 12 mm two-layer board, tracks only (a short track is a land the router must join):
   * USB_DP / USB_DM, a two-net same_layer match group "USB": two lands each, 12 mm apart, not

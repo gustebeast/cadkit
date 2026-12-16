@@ -1,6 +1,6 @@
 """Gate on cadkit.fitted_joint.suggest(): clearance per joint, from the prints on record.
 
-    py -3.12 cadkit/tools/check_fit_suggest.py      # from a project root; exit 0 = holds
+    python3.12 cadkit/tools/check_fit_suggest.py      # from a project root; exit 0 = holds
 
 Each case is a joint whose answer a print settled, or a property the rule promises. It
 does not build geometry, so it runs in a second.

@@ -1,6 +1,6 @@
 """place_cells._write re-draws the pours at the candidate's pins (brain_board fold21_s2, 2026-11-29).
 
-    py -3.12 test_cells_repour.py
+    python3.12 test_cells_repour.py
 
 No board. Q1 and R1 on F.Cu; A pours Q1.1-R1.1, B pours Q1.2-R1.2 -- R1 turned 180 swaps its pads.
 1. The parent (R1 at 0) written: its pours are place_flow._pours' own at the parent's pins.

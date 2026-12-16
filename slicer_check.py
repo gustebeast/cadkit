@@ -1,7 +1,7 @@
 """Where the real slicer's beads differ from the model: the slicer is the oracle, not a rule.
 
-    py -3.12 -m cadkit.slicer_check part.step --up 0,0,1
-    py -3.12 -m cadkit.slicer_check --test
+    python3.12 -m cadkit.slicer_check part.step --up 0,0,1
+    python3.12 -m cadkit.slicer_check --test
 
 A part in its print pose goes to the slicer, the G-code comes back as beads, and every layer's
 beads are measured against the same layer of the same mesh:
@@ -28,12 +28,47 @@ import math
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import tempfile
 
 import numpy as np
 
-SLICER = pathlib.Path(r"C:/Program Files/Bambu Studio")
+def _find_slicer():
+    """(Bambu Studio as the start of a command, its resources folder, the user's settings folder).
+    $BAMBU_STUDIO names the program elsewhere (an AppImage: unpack it, `--appimage-extract`, and
+    name the AppRun inside, so that its presets can be read); $BAMBU_RESOURCES its resources."""
+    env, home = os.environ.get("BAMBU_STUDIO"), pathlib.Path.home()
+    if os.name == "nt":
+        exe = pathlib.Path(env or r"C:/Program Files/Bambu Studio/bambu-studio.exe")
+        cmd, res = [str(exe)], exe.parent / "resources"
+        user = pathlib.Path(os.environ.get("APPDATA", home)) / "BambuStudio"
+    else:
+        user = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "BambuStudio"
+        exe = env or shutil.which("bambu-studio")
+        flat = "com.bambulab.BambuStudio"
+        files = [d / "app" / flat / "current/active/files"
+                 for d in (home / ".local/share/flatpak", pathlib.Path("/var/lib/flatpak"))]
+        at = next((f for f in files if f.is_dir()), None)
+        if exe or at is None:
+            exe = pathlib.Path(exe or "bambu-studio")
+            cmd = [str(exe)]
+            res = next((d for d in (exe.parent / "resources", exe.resolve().parent.parent / "resources",
+                                    pathlib.Path("/opt/bambu-studio/resources"),
+                                    pathlib.Path("/usr/share/BambuStudio")) if (d / "profiles").is_dir()),
+                       exe.parent / "resources")
+        else:
+            # (/tmp inside a flatpak is its own: the work folder is let in by name, run_slicer)
+            cmd = ["flatpak", "run", flat]
+            res = next((d for d in (at / "share/BambuStudio", at / "resources") if (d / "profiles").is_dir()),
+                       at / "share/BambuStudio")
+            user = home / ".var/app" / flat / "config/BambuStudio"
+    if os.environ.get("BAMBU_RESOURCES"):
+        res = pathlib.Path(os.environ["BAMBU_RESOURCES"])
+    return cmd, res, user
+
+
+SLICER, RESOURCES, SETTINGS = _find_slicer()
 PRINTER = "Bambu Lab X2D 0.8 nozzle"
 PROCESS = "0.40mm PETG GF"
 FILAMENT = "Tinmorry PETG GF @Bambu Lab X2D 0.8 nozzle"
@@ -51,6 +86,16 @@ NOT_MODEL = ("Custom", "Support", "Brim", "Skirt", "Prime tower", "Wipe")
 def _windows():
     """The slicers running without a --datadir of ours: the user's. Parallel runs of this
     tool are not a fault; another window is."""
+    if os.name != "nt":
+        out = set()
+        for d in pathlib.Path("/proc").glob("[0-9]*"):
+            try:
+                name, args = (d / "comm").read_text().strip(), (d / "cmdline").read_bytes()
+            except OSError:
+                continue
+            if name.startswith("bambu-studio") and b"--datadir" not in args:
+                out.add(d.name)
+        return out
     ps = ("Get-CimInstance Win32_Process -Filter \"name='bambu-studio.exe'\" | "
           "Where-Object { $_.CommandLine -notmatch '--datadir' } | "
           "ForEach-Object { $_.ProcessId }")
@@ -77,8 +122,8 @@ def presets(work, printer=PRINTER, process=PROCESS, filament=FILAMENT):
     work = pathlib.Path(work)
     work.mkdir(parents=True, exist_ok=True)
     index = {}
-    roots = [SLICER / "resources" / "profiles" / "BBL"]
-    user = pathlib.Path(os.environ["APPDATA"]) / "BambuStudio" / "user"
+    roots = [RESOURCES / "profiles" / "BBL"]
+    user = SETTINGS / "user"
     if user.exists():
         roots += [d for d in user.iterdir() if d.is_dir()]
     for root in roots:
@@ -108,7 +153,10 @@ def run_slicer(stl, work, settings):
     data = work / "datadir"
     data.mkdir(parents=True, exist_ok=True)
     before = _windows()
-    r = subprocess.run([str(SLICER / "bambu-studio.exe"), "--datadir", str(data),
+    cmd = list(SLICER)
+    if cmd[0] == "flatpak":
+        cmd[2:2] = ["--filesystem=%s" % p for p in (work.resolve(), pathlib.Path(stl).resolve().parent)]
+    r = subprocess.run(cmd + ["--datadir", str(data),
                         "--load-settings", "%s;%s" % (settings[0], settings[1]),
                         "--load-filaments", str(settings[2]), "--curr-bed-type", BED,
                         "--arrange", "0", "--orient", "0", "--slice", "1",

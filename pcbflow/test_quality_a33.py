@@ -1,6 +1,6 @@
 """A33: a test pad keeps room for a probe (lead 2026-11-22).
 
-    PYTHONPATH=<headless> "C:/Program Files/KiCad/10.0/bin/python.exe" \
+    PYTHONPATH=<headless> python3.12 cadkit/kicad.py \
         cadkit/pcbflow/test_quality_a33.py <stem of a brain_board run, e.g. rPS_13c1/output_board>
 
   0  as laid                     -> A33 checks every test pad, and its verdicts are the measured gaps

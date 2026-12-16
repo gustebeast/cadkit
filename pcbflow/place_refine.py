@@ -1,6 +1,6 @@
 """place_refine.py: refine a placement from the router's own reports (PLACEMENT.md step (d)).
 
-    py -3.12 place_refine.py <dir> <intent.json> [--rounds 4] [--cands 8] [--jobs 4]
+    python3.12 place_refine.py <dir> <intent.json> [--rounds 4] [--cands 8] [--jobs 4]
 
 <dir> holds the board (<stem>.net, <stem>.board.json with the placements to start from,
 <stem>.parts.json from place_geom); the stem is the one *.board.json in it. Each round:
@@ -41,25 +41,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import place_intent as pi  # noqa: E402
 
-def _find_kicad_py(pf=None):
-    """$KICAD_PYTHON, else the newest <ProgramFiles>/KiCad/*/bin/python.exe (a KiCad update must not
-    leave a hard-coded 10.0 path that every KiCad step, and place_cells' pour gate, then fails on),
-    else the 10.0 path."""
-    env = os.environ.get("KICAD_PYTHON")
-    if env:
-        return env
-    pf = pf or os.environ.get("ProgramFiles", r"C:\Program Files")
-    found = glob.glob(os.path.join(pf, "KiCad", "*", "bin", "python.exe"))
+import kicad_env  # noqa: E402
 
-    def ver(p):
-        v = os.path.basename(os.path.dirname(os.path.dirname(p)))
-        return [int(x) if x.isdigit() else -1 for x in v.split(".")]
-    if found:
-        return max(found, key=ver)
-    return os.path.join(pf, "KiCad", "10.0", "bin", "python.exe")
-
-
-KICAD_PY = _find_kicad_py()
+KICAD_PY = kicad_env.kicad_python()
 STEPS = (0.5, 1.0)
 SMALL = 8                # a part with more pads than this is not moved to free one net
 

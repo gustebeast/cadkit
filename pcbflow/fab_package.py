@@ -1,7 +1,7 @@
 """Fab outputs — gerbers, drill, BOM and CPL, one zip per board.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" elec/fab.py              # every board
-    "C:/Program Files/KiCad/10.0/bin/python.exe" elec/fab.py controller   # just one
+    python3.12 cadkit/kicad.py elec/fab.py              # every board
+    python3.12 cadkit/kicad.py elec/fab.py controller   # just one
 
 (`elec/fab.py` is your project's entry point -- see pcbflow/example/fab.py.)
 
@@ -82,9 +82,12 @@ import time
 import zipfile
 
 FLOW = os.path.dirname(os.path.abspath(__file__))
-KICAD_CLI = os.environ.get("KICAD_CLI") or r"C:\Program Files\KiCad\10.0\bin\kicad-cli.exe"
-KICAD_PY = os.environ.get("KICAD_PYTHON") or os.path.join(os.path.dirname(KICAD_CLI),
-                                                          "python.exe")
+if FLOW not in sys.path:
+    sys.path.insert(0, FLOW)
+import kicad_env  # noqa: E402
+
+KICAD_CLI = kicad_env.kicad_cli()
+KICAD_PY = kicad_env.kicad_python()
 
 # ── SET BY configure() ───────────────────────────────────────────────────────────────
 HERE = None              # the project's generator folder (elec/): <board>.py lives here
@@ -253,9 +256,8 @@ def _declared(board):
     return lambda t, r: bool(mod.declared(board, t, r))
 
 
-# An ordinary Python with gerbonara (KiCad's has none): PCBFLOW_PYTHON, else the launcher.
-EXT_PY = (os.environ.get("PCBFLOW_PYTHON", "").split() or
-          (["py", "-3.12"] if shutil.which("py") else ["python3"]))
+# An ordinary Python with gerbonara (KiCad's has none): $PCBFLOW_PYTHON, else the project's.
+EXT_PY = os.environ.get("PCBFLOW_PYTHON", "").split() or kicad_env.cad_python()
 
 
 def _independent(pcb, gdir):

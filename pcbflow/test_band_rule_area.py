@@ -1,7 +1,7 @@
 """A keep-out rule area is a wall for a pour band (brain_board fold10 pre-check, 2026-11-26:
 +5V_OPT's and VIN_BUS's B.Cu bands cut the corner of the audio moat, and the fill split there).
 
-    py -3.12 test_band_rule_area.py
+    python3.12 test_band_rule_area.py
 
 Two lands 20 mm apart with a 1 mm moat (notes rule_areas, fills not allowed, all layers) across
 the straight line between them, open at one end: the band goes round the moat's end, no band

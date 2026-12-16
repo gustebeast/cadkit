@@ -1,6 +1,6 @@
 """Read a package's gerbers with a reader that is not KiCad's, and say what is in them.
 
-    py -3.12 cadkit/pcbflow/gerber_read.py <gerber dir>      # -> json on stdout
+    python3.12 cadkit/pcbflow/gerber_read.py <gerber dir>      # -> json on stdout
 
 {file: {"flash": n, "region": n, "line": n, "arc": n, "bbox": [x0, y0, x1, y1] | null}}
 

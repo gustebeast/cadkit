@@ -1,6 +1,6 @@
 """Router.frozen_audit: a foreign path into a frozen band is named, and ripped before emit.
 
-    py -3.12 cadkit/pcbflow/test_frozen_audit.py <stem>
+    python3.12 cadkit/pcbflow/test_frozen_audit.py <stem>
 
 The stem is an unrouted board with frozen bands (brain_board esc10 rPS_10a1's +5V_BB band was
 the reference: R211.2 GND at (90.50, 133.90), the band's inside at (90.33, 133.20)).

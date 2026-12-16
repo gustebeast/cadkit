@@ -1,7 +1,7 @@
 """pourtry.preplace: place_flow's pre-placement stops, said before a launch (brain_board p28c,
 2026-11-29: pourtry passed, then both seeds stopped in seconds at REGION LEAK pd on R70).
 
-    py -3.12 test_pourtry_preplace.py
+    python3.12 test_pourtry_preplace.py
 
 No board. Two 2-pad resistors R1 / R2 and an IC U1 in a region `g` that binds U1 only:
   0  R1 held physical inside g, its net shared with U1    -> one REGION LEAK g: R1

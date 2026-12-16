@@ -2,7 +2,7 @@
 
 RUN THIS UNDER KiCad's OWN PYTHON -- it needs `pcbnew`, and nothing else:
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/kicad_geom.py elec/out/controller
+    python3.12 cadkit/kicad.py cadkit/kicad_geom.py elec/out/controller
     ... cadkit/kicad_geom.py --out elec/geom elec/out/controller elec/out/panel
 
 Each argument is a board STEM (`<stem>.kicad_pcb` is read). The file lands in `--out`,

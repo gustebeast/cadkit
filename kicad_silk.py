@@ -2,7 +2,7 @@
 each connector pin carries. Run after routing, UNDER KiCad's OWN PYTHON, on the board
 already on disk:
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" cadkit/kicad_silk.py elec/out/controller
+    python3.12 cadkit/kicad.py cadkit/kicad_silk.py elec/out/controller
     ... cadkit/kicad_silk.py --rev r2 --dark D,Q elec/out/sensor elec/out/panel
     ... cadkit/kicad_silk.py --refs all elec/out/breakout        # a designator per part
 

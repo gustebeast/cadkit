@@ -1,6 +1,6 @@
 """Pour trial: an intent's pours laid on a finished run's placement, then layout.py (with its pour gate).
 
-    py -3.12 pourtry.py SRC_RUN_DIR INTENT.json OUT_DIR      (OUT_DIR must not exist)
+    python3.12 pourtry.py SRC_RUN_DIR INTENT.json OUT_DIR      (OUT_DIR must not exist)
 
 A pour / layer-assignment change needs its fills, and place_flow lays pours only after placement
 (--place-only stops before them) -- an hour per trial. This takes SRC's final placement (its

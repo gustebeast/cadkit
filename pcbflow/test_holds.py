@@ -1,6 +1,6 @@
 """Every hold says why (user 2026-11-22; pi.HOLD_CLASSES, pi.check_holds).
 
-    py -3.12 test_holds.py
+    python3.12 test_holds.py
 
 1. hold_class / is_snapshot: "snapshot": true and hold "snapshot" are both snapshots; a
    `fixed` with any other class is a constraint; non-fixed rules have no class.

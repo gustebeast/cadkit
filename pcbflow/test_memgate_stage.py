@@ -1,5 +1,5 @@
 """memgate judges each (kind, stage) on its own peaks (2026-11-25: one 9.81 GB close_ab_ck.sh
-peak made an ownroute.py --post that used 0.93 GB wait 4 h 37 min).  py -3.12 test_memgate_stage.py"""
+peak made an ownroute.py --post that used 0.93 GB wait 4 h 37 min).  python3.12 test_memgate_stage.py"""
 import json
 import os
 import sys

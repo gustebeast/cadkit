@@ -1,6 +1,6 @@
 """ownroute's summary names a net ripped in part, not only a failed one (brain_board vip_s2, 2026-11-24).
 
-    py -3.12 test_open_summary.py
+    python3.12 test_open_summary.py
 
 The finish rips only the joins that still share, so V5_PRE kept most of its copper, n_open 3,
 not failed -- and the summary said "10 net(s) left open" where KiCad counted 121 open joins.

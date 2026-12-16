@@ -2,7 +2,7 @@
 finished board is the verdict (lead, 2026-11-26: brain_board fold9 stopped at the pre-close
 gate on two router-thin paths after 2 h, and close_last never ran).
 
-    py -3.12 test_power_gate_continue.py
+    python3.12 test_power_gate_continue.py
 
 Source checks (finish() drives KiCad and the router; its order is the thing under test):
 the pre-close call writes <stem>.power_gate.pre.txt and does not raise; a second _power_gate

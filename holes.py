@@ -264,7 +264,7 @@ def house_hole(d, length, axis_point=(0.0, 0.0, 0.0),
     return cq.Workplane(plane).polyline(pts).close().extrude(length)
 
 
-# ── Self-test: geometry gates (run `py -3.12 holes.py`) ──────────────────────
+# ── Self-test: geometry gates (run `python3.12 holes.py`) ──────────────────────
 if __name__ == "__main__":
     import sys
 

@@ -75,7 +75,9 @@ def judge(d):
     row["joins_board"] = False
     pcb = os.path.join(d, "output_board.kicad_pcb")
     if row["joins"] is None and os.path.isfile(pcb):
-        kp = os.environ.get("KICAD_PYTHON", "C:/Program Files/KiCad/10.0/bin/python.exe")
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import kicad_env
+        kp = kicad_env.kicad_python()
         r_ = subprocess.run([kp, os.path.join(os.path.dirname(os.path.abspath(__file__)), "unconnected.py"), pcb],
                             capture_output=True, text=True)
         mm = re.search(r" (\d+)\s*$", r_.stdout or "")

@@ -1,6 +1,6 @@
 """nettie: one answer to "is this a net tie, and which nets does it join" (2026-11-22).
 
-    py -3.12 test_nettie.py
+    python3.12 test_nettie.py
 
 quality A16 and elec/voltage_check.py both ask nettie.py; voltage_check once did not walk ties
 and read PA_VCC_K at 0 V (U13.23 rated 4 V instead of 33). 1. NT11 / NT205 are ties, NTC1 / R1 /

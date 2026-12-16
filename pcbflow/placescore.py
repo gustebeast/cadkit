@@ -20,9 +20,9 @@ deterministic but not smooth in the placement, so a single candidate's score is 
 which way the negotiation happened to fall. Read a candidate against several of its own
 neighbours (--n with a small --near R on the part) before believing it is better.
 
-    py -3.12 placescore.py <gen_dir> <board> --near X Y R [--n 8] [--jobs 3] [--seed 1]
-    py -3.12 placescore.py <gen_dir> <board> --moves moves.json [--jobs 3]
-    py -3.12 placescore.py --score <stem>            (one placed board; prints a JSON line)
+    python3.12 placescore.py <gen_dir> <board> --near X Y R [--n 8] [--jobs 3] [--seed 1]
+    python3.12 placescore.py <gen_dir> <board> --moves moves.json [--jobs 3]
+    python3.12 placescore.py --score <stem>            (one placed board; prints a JSON line)
 
 <gen_dir> holds the generator's output for <board> (.board.json, .net, ...); layout.py is
 run on a copy of it. Moves are in BOARD coordinates (mm, y down), {ref: [dx, dy, drot]}.
@@ -44,8 +44,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KICAD_PY = os.environ.get("KICAD_PYTHON", "C:/Program Files/KiCad/10.0/bin/python.exe")
-PY312 = ["py", "-3.12"]
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import kicad_env  # noqa: E402
+
+KICAD_PY = kicad_env.kicad_python()
+PY312 = kicad_env.cad_python()
 
 
 # ------------------------------------------------------------------ the score (py 3.12)

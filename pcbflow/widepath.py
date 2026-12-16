@@ -31,7 +31,7 @@ If that rule proves wrong either way, the next model is path resistance (a Lapla
 drop and I^2R on a coarse local grid) -- held in reserve, not built.
 
 CLI (KiCad's python has numpy and PIL but no scipy):
-    py -3.12 widepath.py IN.npz OUT.json
+    python3.12 widepath.py IN.npz OUT.json
 IN.npz: res, layers, mask_<layer> (bool HxW), holes (N x 3: cx, cy, barrel_mm), specs (JSON:
 [{name, need, a: {layer: [[x, y], ...polygon px...], ...}, b: {...}}, ...]).
 OUT.json: {name: {width, neck, verdict}}.

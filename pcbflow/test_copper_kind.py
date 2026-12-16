@@ -1,6 +1,6 @@
 """place_flow._copper (intent kind "copper"): declared copper into notes, checked against its pads.
 
-    py -3.12 cadkit/pcbflow/test_copper_kind.py
+    python3.12 cadkit/pcbflow/test_copper_kind.py
 
   1  tracks / vias land in notes; `frozen` adds the net to frozen_nets once
   2  a second pass (_pours runs twice) declares nothing again

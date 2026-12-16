@@ -282,7 +282,7 @@ def routability(router, util=SCORE_UTIL, top=3):
 
 
 if __name__ == "__main__":
-    # py -3.12 -m router.globalroute <stem>... : one JSON line a board (routability + stem),
+    # python3.12 -m router.globalroute <stem>... : one JSON line a board (routability + stem),
     # from the pcbflow folder -- the placement score place_flow records under PCBFLOW_ROUTABILITY=1
     import json
     import sys

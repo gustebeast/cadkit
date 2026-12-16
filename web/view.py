@@ -10,7 +10,7 @@ each project is a path under it, http://127.0.0.1:8137/p/<project>/, and a tab i
 page). WHERE IT IS LOOKED AT: the desktop app (cadkit.web.desktop) when that is installed
 -- its program file exists -- else the web page. A BUILD OPENS NOTHING: it tells a
 running app (whose tab takes the new model, without coming forward) and prints the
-address. What is run on purpose to look (`py -m cadkit.web.view`) opens the app,
+address. What is run on purpose to look (`python3.12 -m cadkit.web.view`) opens the app,
 starting it if need be, or a browser tab when there is no app. CADKIT_VIEWER=desktop
 lets a build start the app too, =browser asks for a browser tab instead, =none for
 neither. An open page watches the model's
@@ -346,7 +346,11 @@ def _stop(port, info):
     """Have the cadkit server on `port` end, and wait until the port is free."""
     if info.get("proto", 0) >= 2 and not info.get("pinned") and "dir" not in info:
         _ask(port, "/quit")
-    elif os.name == "nt":
+    elif os.name != "nt":
+        # (no such old server was ever on Linux; one pinned to a folder is whoever started it's)
+        print("web view: the server on port %d shows one folder only and is not this one's to end" % port)
+        return False
+    else:
         # a server from before there was one for all: it has no way to be asked. It said
         # it is cadkit's (where.json); the process listening there is ended.
         out = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True).stdout
@@ -382,7 +386,7 @@ def ensure_server(model_dir, port=PORT, same_page=False, restart=False):
                     old = True
                 else:
                     print("web view: the server shows the page of %s, which is newer than this cadkit's "
-                          "(`py -m cadkit.web.view --restart` serves this one)" % info["page"])
+                          "(`python3.12 -m cadkit.web.view --restart` serves this one)" % info["page"])
         if old or restart:
             if not _stop(port, info):
                 raise RuntimeError("the older web view server on port %d did not end" % port)
@@ -398,7 +402,8 @@ def ensure_server(model_dir, port=PORT, same_page=False, restart=False):
         subprocess.Popen([sys.executable, "-m", "cadkit.web.view", "--serve", "--port", str(port)],
                          cwd=str(package_parent), stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         creationflags=flags, close_fds=True)
+                         creationflags=flags, close_fds=True,
+                         start_new_session=os.name != "nt")     # it outlives the shell that rendered
         for _ in range(50):
             if _listening(port):
                 break
@@ -449,7 +454,7 @@ def _open(url, new, open_browser, out=None, by_hand=None):
     """Say where the model is. A BUILD OPENS NOTHING (`out` given: it prints the
     address, and a running app's tab or an open page takes the new model by itself)
     unless CADKIT_VIEWER says to: =desktop starts the app, =browser opens a tab.
-    `py -m cadkit.web.view`, run by hand (`by_hand`: the model's folder), opens the app
+    `python3.12 -m cadkit.web.view`, run by hand (`by_hand`: the model's folder), opens the app
     in front if it is installed, or a tab when it is not."""
     in_app = False
     if out is not None:

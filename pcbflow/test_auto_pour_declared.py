@@ -1,6 +1,6 @@
 """auto_pour skips a net with declared copper tracks, at any amps (2026-11-22).
 
-    py -3.12 test_auto_pour_declared.py
+    python3.12 test_auto_pour_declared.py
 
 brain_board esc13: +5V_CM5's declared path to J201 still drew a whole-net hull that took +5V_BB's
 band room. 1. a 4 A net with declared copper gets no auto pour; 2. the same net without it does;

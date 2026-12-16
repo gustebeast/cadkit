@@ -96,14 +96,14 @@ so a manual merge never leaves the hook/banner nagging forever.
 
 Typical flow (<name> is the contributor's task, e.g. the subsystem they own)
   human: "let's go multi-agent; the second chat is a sub-agent named <name>"
-  lead (once):  py -3.12 cadkit/tools/agent_sync.py watch     # <-- in the BACKGROUND; re-arms ITSELF
-  contributor:  py -3.12 cadkit/tools/agent_sync.py join <name>   # -> cd the printed dir
+  lead (once):  python3.12 cadkit/tools/agent_sync.py watch     # <-- in the BACKGROUND; re-arms ITSELF
+  contributor:  python3.12 cadkit/tools/agent_sync.py join <name>   # -> cd the printed dir
                 ...edit, then...
-                py -3.12 cadkit/tools/agent_sync.py scope --set src.<your_module>  # once
-                py -3.12 cadkit/tools/agent_sync.py view    # your part, your page, seconds
-                py -3.12 cadkit/tools/agent_sync.py submit "<summary of your round>"   # wakes the lead
-  lead (auto-woken): py -3.12 cadkit/tools/agent_sync.py take <name>   # resolve any conflicts
-                     py -3.12 cadkit/tools/agent_sync.py build        # WHOLE instrument -> lead's page
+                python3.12 cadkit/tools/agent_sync.py scope --set src.<your_module>  # once
+                python3.12 cadkit/tools/agent_sync.py view    # your part, your page, seconds
+                python3.12 cadkit/tools/agent_sync.py submit "<summary of your round>"   # wakes the lead
+  lead (auto-woken): python3.12 cadkit/tools/agent_sync.py take <name>   # resolve any conflicts
+                     python3.12 cadkit/tools/agent_sync.py build        # WHOLE instrument -> lead's page
 """
 from __future__ import annotations
 
@@ -209,7 +209,7 @@ def cmd_join(name: str):
     else:
         git("worktree", "add", "-b", branch, str(wt), "main")
     print(f"created worktree for {branch}:\n  cd \"{wt}\"\n"
-          f"Work there, then:  py -3.12 cadkit/tools/agent_sync.py submit \"<summary>\"")
+          f"Work there, then:  python3.12 cadkit/tools/agent_sync.py submit \"<summary>\"")
 
 
 def cmd_submit(summary: str):
@@ -247,7 +247,7 @@ def cmd_submit(summary: str):
           f"  \"{summary}\"\n"
           f"If the LEAD's `wait` is armed it just woke; otherwise the `hook` surfaces this on\n"
           f"the LEAD's next prompt. Take with:\n"
-          f"  py -3.12 cadkit/tools/agent_sync.py take {name}")
+          f"  python3.12 cadkit/tools/agent_sync.py take {name}")
 
 
 def cmd_sync():
@@ -277,7 +277,7 @@ def _lead_only(what: str, why: str):
     if cur_branch() != "main":
         raise SystemExit(
             f"`{what}` is the LEAD's, and you are on '{cur_branch()}'. " + why + " "
-            "->  py -3.12 cadkit/tools/agent_sync.py sync   (take main's latest instead)")
+            "->  python3.12 cadkit/tools/agent_sync.py sync   (take main's latest instead)")
 def _is_ancestor(sha: str, ref: str = "main") -> bool:
     """True if <sha> is already in <ref>'s history — i.e. the request was merged, whether via
     `take` (which unlinks it) or MANUALLY (which doesn't). The basis for self-healing the inbox."""
@@ -353,7 +353,7 @@ def cmd_msg(to: str, text: str):
         raise SystemExit(
             f"agents message the LEAD, not each other (you: {me}, target: {dest}). "
             "Send it to the lead and it will carry what matters:  "
-            "py -3.12 cadkit/tools/agent_sync.py msg lead '<text>'")
+            "python3.12 cadkit/tools/agent_sync.py msg lead '<text>'")
     box = _mail_dir(dest, make=True)
     (box / f"{int(time.time() * 1000)}-{slug(me)}.json").write_text(
         json.dumps({"from": me, "to": dest, "text": text,
@@ -425,7 +425,7 @@ def _print_pending_banner():
     print(f"  {len(reqs)} PENDING MERGE REQUEST(S) -- take them before you move on:")
     for r in _load_reqs(reqs):
         print(f"    * agent/{r['name']:12s} {r['sha'][:8]}  \"{r['summary']}\"")
-    print(f"  ->  py -3.12 cadkit/tools/agent_sync.py take <name>")
+    print(f"  ->  python3.12 cadkit/tools/agent_sync.py take <name>")
     print(bar)
 
 
@@ -436,7 +436,7 @@ def _rearm_note() -> str:
     if _watch_lock_fresh():
         return "listener: ARMED (one-shot -- re-arm after it wakes you)."
     return ("listener: NONE - arm one in the BACKGROUND:  "
-            "py -3.12 cadkit/tools/agent_sync.py watch   (in the BACKGROUND)")
+            "python3.12 cadkit/tools/agent_sync.py watch   (in the BACKGROUND)")
 
 
 # ── the listener ──────────────────────────────────────────────────────────────
@@ -512,8 +512,8 @@ def cmd_watch(poll=5.0, **_ignored):
             print(f"  {len(new)} NEW merge request(s):")
             for r in new:
                 print(f"    * {r['branch']:20s} {r['sha'][:8]}  \"{r['summary']}\"")
-            print("  ->  py -3.12 cadkit/tools/agent_sync.py take <name>")
-            print("  then RE-ARM: py -3.12 cadkit/tools/agent_sync.py watch  (BACKGROUND)")
+            print("  ->  python3.12 cadkit/tools/agent_sync.py take <name>")
+            print("  then RE-ARM: python3.12 cadkit/tools/agent_sync.py watch  (BACKGROUND)")
             print(bar)
             (sync_dir() / "watch.lock").unlink(missing_ok=True)
             return
@@ -546,7 +546,7 @@ def cmd_inbox():
     print(f"{len(reqs)} pending merge request(s):")
     for r in _load_reqs(reqs):
         print(f"  • {r['branch']:20s} {r['sha'][:8]}  {r['time']}  \"{r['summary']}\"")
-    print("Take one with:  py -3.12 cadkit/tools/agent_sync.py take <name>")
+    print("Take one with:  python3.12 cadkit/tools/agent_sync.py take <name>")
 
 
 def cmd_take(name: str):
@@ -569,7 +569,7 @@ def cmd_take(name: str):
     if git("ls-files", "-u"):
         print(f"CONFLICTS merging {branch}. Resolve the files below, then:\n"
               f"  git add -A && git commit --no-edit\n"
-              f"  py -3.12 cadkit/tools/agent_sync.py drop {name}   # clears the request\n"
+              f"  python3.12 cadkit/tools/agent_sync.py drop {name}   # clears the request\n"
               "conflicted:")
         print("  " + "\n  ".join(sorted(set(l.split()[-1] for l in git("ls-files", "-u").splitlines()))))
         return
@@ -582,7 +582,7 @@ def cmd_take(name: str):
         raise SystemExit(1)
     (sync_dir() / "inbox" / f"{slug(branch)}.json").unlink(missing_ok=True)
     print(f"merged {branch} into {cur_branch()}. Now build:\n"
-          f"  py -3.12 cadkit/tools/agent_sync.py build")
+          f"  python3.12 cadkit/tools/agent_sync.py build")
     _print_pending_banner()      # surface any OTHER queued requests before you move on
     print(_rearm_note())
 
@@ -614,7 +614,7 @@ def cmd_build(extra):
         lock.unlink(missing_ok=True)          # stale -> steal
     lock.write_text(f"{holder}\n{time.time()}\n")
     try:                                          # the project's canonical build invocation
-        rc = subprocess.run(["py", "-3.12", "-m", "src.build", *extra],
+        rc = subprocess.run([sys.executable, "-m", "src.build", *extra],
                             cwd=str(main_worktree())).returncode
     finally:
         lock.unlink(missing_ok=True)
@@ -673,8 +673,8 @@ def cmd_view(extra):
     if A.get_scope() is None:
         raise SystemExit(
             f"{A.current_agent()} has no scope yet. Claim one first:  "
-            "py -3.12 cadkit/tools/agent_sync.py scope --set src.<your_module>")
-    rc = subprocess.run(["py", "-3.12", "-m", "tools.scratch_view", *extra],
+            "python3.12 cadkit/tools/agent_sync.py scope --set src.<your_module>")
+    rc = subprocess.run([sys.executable, "-m", "tools.scratch_view", *extra],
                         cwd=os.getcwd()).returncode
     raise SystemExit(rc)
 
@@ -715,7 +715,7 @@ def cmd_hook():
                 bar = "=" * 68
                 print(bar)
                 print(f"[agent_sync] {len(mail)} direct message(s) for you "
-                      f"({branch}). Reply with:  py -3.12 cadkit/tools/agent_sync.py "
+                      f"({branch}). Reply with:  python3.12 cadkit/tools/agent_sync.py "
                       f"msg <who> \"<text>\"")
                 for p, m in mail:
                     print(f"  from {m.get('from','?')}  {m.get('time','')}\n"
@@ -731,8 +731,8 @@ def cmd_hook():
                ("A listener is armed, so these are simply not taken yet."
                 if _watch_lock_fresh() else
                 "NO listener is armed - arm one in the BACKGROUND:"
-                "  ->  py -3.12 cadkit/tools/agent_sync.py watch   (in the BACKGROUND)"),
-               "  take each below:   py -3.12 cadkit/tools/agent_sync.py take <name>",
+                "  ->  python3.12 cadkit/tools/agent_sync.py watch   (in the BACKGROUND)"),
+               "  take each below:   python3.12 cadkit/tools/agent_sync.py take <name>",
                "pending:"]
         out += [f"  * agent/{r['name']}  {r['sha'][:8]}  \"{r['summary']}\"" for r in _load_reqs(paths)]
         out.append(bar)

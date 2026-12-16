@@ -1,6 +1,6 @@
 """unwick keeps a land's vias while they fit the budget layout placed them to (2026-11-22).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_unwick_budget.py <run dir holding
+    python3.12 ../kicad.py test_unwick_budget.py <run dir holding
         output_board.unrouted.kicad_pcb + output_board.board.json (esc12 rPS_12a1)>
 
 layout's power vias put one VIN_BRAIN via in R112.2 (23 % of its paste, inside the 25 %

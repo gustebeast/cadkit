@@ -1,7 +1,7 @@
 """layout._path_clear refuses a stub across another net's frozen band, allows a clear run
 (output_board rPS_e2: a +24V stub laid across VIN_SW's band).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_path_clear_frozen.py [<rPS_e2's output_board.unrouted.kicad_pcb>]
+    python3.12 ../kicad.py test_path_clear_frozen.py [<rPS_e2's output_board.unrouted.kicad_pcb>]
 
 On the committed fixture (testdata/frozen_bands, make.py): a SIG stub on F.Cu from (10, 13.5)
 to (10, 18.5) crosses NEAR's and FAR's frozen bands -- refused; one from (10, 3) to (10, 8) on

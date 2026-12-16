@@ -1,7 +1,7 @@
 """A pour island's break carries the current that crosses it, and is joined across its own gap
 (brain_board fold11/12, 2026-11-27).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_close_island.py [<fold12's output_board stem>]
+    python3.12 ../kicad.py test_close_island.py [<fold12's output_board stem>]
 
 BST_SW's pour broke into the switch node (L204, Q208/Q209, C299) and a 0.8 mm2 sliver on
 U220.18, the LM5122's SW pin -- the high-side gate drive's return -- 0.2 mm below it. DRC named

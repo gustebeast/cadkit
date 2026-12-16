@@ -1,6 +1,6 @@
 """A legaliser never breaks a hard distance (lead 2026-11-22; place_init._drop / _HARD).
 
-    py -3.12 test_legal_hard.py
+    python3.12 test_legal_hard.py
 
 brain_board rpl: the quadratic stage met U13's hard `near` J1 (14 mm, DS46176 fig. 1);
 legalisation took the nearest FREE spot to U13's target, 16.44 mm out, and the flow

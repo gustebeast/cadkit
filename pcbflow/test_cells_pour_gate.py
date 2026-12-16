@@ -2,7 +2,7 @@
 fold17_s1 / fold19_off_s1, 2026-11-28: R70's Kelvin cell kept at 270 on route score, PA_VCC
 0.66 / 0.21 mm of 1.00 after the route).
 
-    py -3.12 test_cells_pour_gate.py [CELLS_DIR]
+    python3.12 test_cells_pour_gate.py [CELLS_DIR]
 
 1. _pour_eligible: a turn failing only what the parent fails is kept; one with a new FAIL is
    dropped with a POUR line and an "ineligible": "pour" record; one the gate cannot judge is

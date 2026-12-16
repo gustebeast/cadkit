@@ -1,5 +1,5 @@
 """memgate logs the job's own exit status, and a nonzero one reads FAIL (brain_board fold19_off_s2 /
-fold17_s1, 2026-11-28: exit 1 and exit 124 both logged "done rc 0").  py -3.12 test_memgate_rc.py
+fold17_s1, 2026-11-28: exit 1 and exit 124 both logged "done rc 0").  python3.12 test_memgate_rc.py
 
 1. A job that exits 1 -> memgate exits 1, prints "FAIL rc 1", and peaks.json records rc 1
    (so need_for, which learns only from rc 0 runs, never learns from it).

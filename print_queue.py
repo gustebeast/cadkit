@@ -25,11 +25,11 @@ queue test pieces side by side without deleting each other's. A project build re
 only the entries its own worktree made (`mine`), so main's build never overwrites a
 branch's trial print with main's version of the part.
 
-    py -3.12 -m cadkit.print_queue list
-    py -3.12 -m cadkit.print_queue done petg-gf-collar-3.step     # tested: remove it
-    py -3.12 -m cadkit.print_queue sweep                          # drop unregistered files
+    python3.12 -m cadkit.print_queue list
+    python3.12 -m cadkit.print_queue done petg-gf-collar-3.step     # tested: remove it
+    python3.12 -m cadkit.print_queue sweep                          # drop unregistered files
 
-Self-test: ``py -3.12 -m cadkit.print_queue --self-test``.
+Self-test: ``python3.12 -m cadkit.print_queue --self-test``.
 """
 import contextlib
 import datetime

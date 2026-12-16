@@ -1,6 +1,6 @@
 """Declared copper keeps other nets' pads off it (lead 2026-11-22).
 
-    py -3.12 test_pad_copper.py
+    python3.12 test_pad_copper.py
 
 brain_board sqp: D213 / TP2, released by a pair corridor, landed on +5V_CM5's declared F.Cu column
 and only layout said so. Cases: 1 a pad across a foreign track is short by its overlap; 2 the

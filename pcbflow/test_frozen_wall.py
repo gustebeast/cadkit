@@ -1,6 +1,6 @@
 """Every post-route copper writer asks the one frozen-band wall (lead 2026-11-22).
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_frozen_wall.py [<dir holding rPS_11a4's
+    python3.12 ../kicad.py test_frozen_wall.py [<dir holding rPS_11a4's
         routed board as b.kicad_pcb / b.kicad_pro / b.board.json> [<dir holding rPS_11a3's placed
         board as b.*>]]
 

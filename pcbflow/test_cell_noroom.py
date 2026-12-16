@@ -1,6 +1,6 @@
 """A free-anchor cell whose anchor finds NO ROOM is reported, not a KeyError (c1, 2026-11-22).
 
-    py -3.12 test_cell_noroom.py
+    python3.12 test_cell_noroom.py
 
 place() places each free-anchor `group` as one composite part, then expands the members
 from the anchor's pose. When the composite found no room, _place_bus left it out of the

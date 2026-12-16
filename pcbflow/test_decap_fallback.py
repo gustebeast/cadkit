@@ -2,7 +2,7 @@
 2026-11-26, brain_board C65 / C119: a description naming no part, or naming the wrong one, sent a
 cap to the nearest supply pin and it sat 27 mm off before anyone saw).
 
-    py -3.12 test_decap_fallback.py
+    python3.12 test_decap_fallback.py
 
 A synthetic placed board, no files: U1 and U2 (supply pin 2 on +5V each, U2 nearer the caps) and
 L1 (the rail's source, pin 2 on +5V); 0402 caps on +5V to GND.

@@ -1,6 +1,6 @@
 """lay: a plan is checked against the board, applied as stated, and a net's copper copies across.
 
-    "C:/Program Files/KiCad/10.0/bin/python.exe" test_lay.py
+    python3.12 ../kicad.py test_lay.py
 
 No board file to start from: a synthetic board, net A's track along y 0 from x 0 to 10 on F.Cu,
 a net-B via at (5, 1.5), a net-B pad box at x 7..8, y 0.9..1.5 on the front.

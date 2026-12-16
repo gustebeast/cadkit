@@ -1,6 +1,6 @@
 """A swap rejected by its route A/B is not proposed again (2026-11-22).
 
-    py -3.12 test_swap_rejected.py
+    python3.12 test_swap_rejected.py
 
 brain_board: FL3 / FL4's winding swap was proposed in every run after it lost W48k's A/B, and lost
 again in esc13's 2-seed A/B. With notes["swap_rejected"] naming FL3 / FL4: 1. the plan proposes no

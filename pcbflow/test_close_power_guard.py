@@ -1,7 +1,7 @@
 """close_last's power guard is always on: a net with stated current is never closed narrower
 than its drawn width (brain_board fold7c, 2026-11-26: +24V "closed" with 0.20 mm on In2).
 
-    py -3.12 test_close_power_guard.py
+    python3.12 test_close_power_guard.py
 
 Source checks (the ladder is inline in close_last's main loop): no CLOSE_POWER_GUARD switch,
 the ladder is cut at the drawn width for every net with amps, outer layers first and then
