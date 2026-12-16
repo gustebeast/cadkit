@@ -393,6 +393,23 @@ pub fn linear_to_srgb(v: f32) -> f32 {
     if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
 }
 
+/// What puts the picture on a surface of that format.
+fn blit_pipeline(device: &wgpu::Device, l_blit: &wgpu::BindGroupLayout, surface_format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+    let m_blit = shader(device, "blit", include_str!("blit.wgsl"));
+    let pl_blit = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(l_blit)], immediate_size: 0 });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("blit"),
+        layout: Some(&pl_blit),
+        vertex: wgpu::VertexState { module: &m_blit, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState { module: &m_blit, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(surface_format.into())] }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 impl Renderer {
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, surface_format: wgpu::TextureFormat) -> Self {
         let c = wgpu::ShaderStages::COMPUTE;
@@ -423,19 +440,7 @@ impl Renderer {
         let p_pre = compute_pipeline(&device, "pre", &l_pre, &shader(&device, "pre", include_str!("pre.wgsl")));
         let p_atrous = compute_pipeline(&device, "atrous", &l_atrous, &shader(&device, "atrous", include_str!("atrous.wgsl")));
         let p_resolve = compute_pipeline(&device, "resolve", &l_resolve, &shader(&device, "resolve", include_str!("resolve.wgsl")));
-        let m_blit = shader(&device, "blit", include_str!("blit.wgsl"));
-        let pl_blit = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l_blit)], immediate_size: 0 });
-        let p_blit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("blit"),
-            layout: Some(&pl_blit),
-            vertex: wgpu::VertexState { module: &m_blit, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState { module: &m_blit, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(surface_format.into())] }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let p_blit = blit_pipeline(&device, &l_blit, surface_format);
 
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
@@ -796,6 +801,13 @@ impl Renderer {
         }
     }
 
+    /// The window's surface is of another format now; the picture is resolved again.
+    pub fn set_surface(&mut self, format: wgpu::TextureFormat) {
+        self.p_blit = blit_pipeline(&self.device, &self.l_blit, format);
+        self.linear_out = format.is_srgb() || format == wgpu::TextureFormat::Rgba16Float;
+        self.invalidate();
+    }
+
     pub fn set_white(&mut self, w: f32) {
         if self.white != w {
             self.white = w;
@@ -1022,7 +1034,7 @@ impl Renderer {
             reset: reset as u32,
             mode,
             spf,
-            flags: if l.clip.is_some() { 2 } else { 0 } | if s.denoise { 0 } else { 1 } | if self.linear_out { 8 } else { 0 } | if self.power_out { 16 } else { 0 } | if use_dlss { 32 } else { 0 } | if self.hdr { 64 } else { 0 } | if s.layers { 128 } else { 0 },
+            flags: if l.clip.is_some() { 2 } else { 0 } | if s.denoise { 0 } else { 1 } | if self.linear_out { 8 } else { 0 } | if self.power_out { 16 } else { 0 } | if use_dlss { 32 } else { 0 } | if self.hdr { 64 } else { 0 } | if s.layers { 128 } else { 0 } | if self.hdr && cfg!(target_os = "linux") { 256 } else { 0 },
             denoise: if s.denoise { 1.0 } else { 0.0 },
             hist_w,
             max_hist: s.max_hist,
@@ -1193,7 +1205,7 @@ impl Renderer {
     }
 
     fn blit(&self, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, draw: bool) {
-        let bg = self.look.bg.map(|v| if self.linear_out { (v * self.white) as f64 } else if self.power_out { v.powf(1.0 / 2.4) as f64 } else { linear_to_srgb(v) as f64 });
+        let bg = self.look.bg.map(|v| if self.linear_out && cfg!(target_os = "linux") { (linear_to_srgb(v).powf(2.2) * self.white) as f64 } else if self.linear_out { (v * self.white) as f64 } else if self.power_out { v.powf(1.0 / 2.4) as f64 } else { linear_to_srgb(v) as f64 });
         let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: bg[0], g: bg[1], b: bg[2], a: 1.0 }), store: wgpu::StoreOp::Store } })],

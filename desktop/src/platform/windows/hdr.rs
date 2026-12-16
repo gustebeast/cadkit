@@ -6,6 +6,11 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::Interface;
 
+/// The screen's nits to one of the picture's: the same here.
+pub fn real(_: isize) -> f32 {
+    1.0
+}
+
 /// The screen the window is on is in HDR mode. False when it cannot be told.
 pub fn on_hdr(hwnd: isize) -> bool {
     desc1(hwnd).is_some_and(|d1| d1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)

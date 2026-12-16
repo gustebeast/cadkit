@@ -121,6 +121,8 @@ struct Gfx {
     dlss_why: &'static str,
     /// a moving frame's time on the card, ms, when the settings leave it to the display's refresh
     budget_auto: f32,
+    /// an 8-bit surface that can be made a float one for HDR: the 8-bit format it has otherwise
+    hdr_surface: Option<wgpu::TextureFormat>,
     /// prefs `range`, for `screen_range`
     range: String,
 }
@@ -146,7 +148,8 @@ float surface: linear x {:.3} (the screen's SDR white, 1.0 = 80 nits)", g.r.whit
 fn screen_curve(g: &mut Gfx) -> bool {
     let m = g.window.current_monitor().and_then(|m| m.name());
     if g.monitor.is_some() && g.monitor == m {
-        return false;
+        // (the same screen, but it may have been put into or out of HDR: Linux says so, as a move)
+        return !platform::FLOAT_SURFACE && screen_range(g);
     }
     g.monitor = m;
     let was = (g.r.power_out, g.r.white);
@@ -157,16 +160,28 @@ fn screen_curve(g: &mut Gfx) -> bool {
         let on = match std::env::var("DESK_POWER_OUT").as_deref() {
             Ok("1") => true,
             Ok("0") => false,
-            _ => g.backend == "vulkan" && !g.r.linear_out && hdr::on_hdr(g.hwnd),
+            _ => platform::FLOAT_SURFACE && g.backend == "vulkan" && !g.r.linear_out && hdr::on_hdr(g.hwnd),
         };
         g.r.set_power_out(on);
+        screen_range(g);
     }
     was != (g.r.power_out, g.r.white)
 }
 
 /// HDR when it is wanted (prefs `range`, kept in `g.range`), the surface is float and the window's screen is in
 /// HDR mode; up to that screen's peak (a screen that does not say: 1000 nits). True when that changed.
+///
+/// Where the picture is otherwise handed over in 8 bits (Linux), the surface is changed to floats for HDR and
+/// back again for SDR.
 fn screen_range(g: &mut Gfx) -> bool {
+    // (a screen whose white is already as bright as it goes shows nothing more in HDR, only its highlights dimmer)
+    let want = g.range == "hdr" && hdr::on_hdr(g.hwnd) && hdr::peak_nits(g.hwnd) > hdr::sdr_white(g.hwnd).map(|w| w * 80.0 * 1.05);
+    if let Some(f) = g.hdr_surface.filter(|_| want != (g.config.format == wgpu::TextureFormat::Rgba16Float)) {
+        (g.config.format, g.config.color_space) = if want { (wgpu::TextureFormat::Rgba16Float, wgpu::SurfaceColorSpace::ExtendedSrgbLinear) } else { (f, wgpu::SurfaceColorSpace::Auto) };
+        g.surface.configure(&g.r.device, &g.config);
+        g.r.set_surface(g.config.format);
+        g.r.set_white(if want { hdr::sdr_white(g.hwnd).unwrap_or(1.0) } else { 1.0 });
+    }
     let on = g.range == "hdr" && g.config.format == wgpu::TextureFormat::Rgba16Float && hdr::on_hdr(g.hwnd);
     let peak = if on { hdr::peak_nits(g.hwnd).unwrap_or(1000.0) / 80.0 } else { g.r.peak };
     let was = (g.r.hdr, g.r.peak);
@@ -556,7 +571,7 @@ fn dlss_device(_: &wgpu::Adapter, _: &wgpu::DeviceDescriptor, _: &mut String) ->
 }
 
 /// One way of getting pictures out of the card. Err: why not.
-type Made = (wgpu::Surface<'static>, wgpu::SurfaceConfiguration, Renderer, String, wgpu::AdapterInfo, &'static str);
+type Made = (wgpu::Surface<'static>, wgpu::SurfaceConfiguration, Renderer, String, wgpu::AdapterInfo, &'static str, Option<wgpu::TextureFormat>);
 
 /// `surface`: "auto", "float" or "8bit" (prefs.rs), or DESK_SURFACE's "srgb".
 fn try_backend(window: &Arc<Window>, which: &str, args: &Args, size: PhysicalSize<u32>, surface_want: &str) -> Result<Made, String> {
@@ -646,7 +661,10 @@ fn try_backend(window: &Arc<Window>, which: &str, args: &Args, size: PhysicalSiz
         "driver"
     };
     let line = format!("{:?} / {} / driver {}{note}; surface {:?} {:?} (offered: {:?})", info.backend, info.name, info.driver_info, config.format, config.present_mode, caps.formats);
-    Ok((surface, config, r, line, info, why))
+    // (8 bits now, floats when HDR is chosen: screen_range)
+    let float = caps.color_spaces(wgpu::TextureFormat::Rgba16Float).contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR);
+    let hdr_surface = Some(config.format).filter(|f| !platform::FLOAT_SURFACE && float && *f != wgpu::TextureFormat::Rgba16Float);
+    Ok((surface, config, r, line, info, why, hdr_surface))
 }
 
 
@@ -683,7 +701,7 @@ fn init_gfx(event_loop: &ActiveEventLoop, args: &Args, prefs: &Prefs, proxy: Eve
             Err(e) => panic!("{which} cannot be used: {e}"),
         }
     }
-    let ((surface, config, mut r, line, info, dlss_why), backend) = got.unwrap();
+    let ((surface, config, mut r, line, info, dlss_why, hdr_surface), backend) = got.unwrap();
     said += &format!("adapter: {line}\n");
     // A MOVING FRAME GETS A THIRD OF THE CARD, not all of it: its samples are fitted to about 36% of the time
     // the display shows a frame for (1.5 ms at 240 Hz, 3 ms at 120, 6 ms at 60). Filling the whole frame bought
@@ -720,7 +738,7 @@ fn init_gfx(event_loop: &ActiveEventLoop, args: &Args, prefs: &Prefs, proxy: Eve
             let _ = strip.focus();
         }
         let hold = Duration::from_secs_f32(2.5 / hz.max(1.0));
-        return with_curve(Gfx { webview: None, strip: Some(strip), ctx, surface, config, r, window, hwnd, backend, hold, monitor: None, info, dlss_why, budget_auto, range: range.clone() }, said);
+        return with_curve(Gfx { webview: None, strip: Some(strip), ctx, surface, config, r, window, hwnd, backend, hold, monitor: None, info, dlss_why, budget_auto, hdr_surface, range: range.clone() }, said);
     }
     let mut init = String::from("window.cadkitNative = true;\n");
     if args.selftest {
@@ -754,7 +772,7 @@ fn init_gfx(event_loop: &ActiveEventLoop, args: &Args, prefs: &Prefs, proxy: Eve
         let _ = webview.focus();
     }
     let hold = Duration::from_secs_f32(2.5 / hz.max(1.0));
-    with_curve(Gfx { webview: Some(webview), strip: None, ctx, surface, config, r, window, hwnd, backend, hold, monitor: None, info, dlss_why, budget_auto, range }, said)
+    with_curve(Gfx { webview: Some(webview), strip: None, ctx, surface, config, r, window, hwnd, backend, hold, monitor: None, info, dlss_why, budget_auto, hdr_surface, range }, said)
 }
 
 /// A message's kind, for the trace.
@@ -1203,17 +1221,19 @@ impl App {
         let s = json!({
             "prefs": self.prefs.to_json(),
             "backend": g.backend,
-            "surface": if g.config.format == wgpu::TextureFormat::Rgba16Float { "float" } else { "8bit" },
+            "surface": if g.hdr_surface.is_some() || g.config.format == wgpu::TextureFormat::Rgba16Float { "float" } else { "8bit" },
             "adapter": g.info.name,
             "vendor": g.info.vendor,
             "dlss": g.dlss_why,
             "size": [g.r.size().0, g.r.size().1],
             "moving": g.r.moving_size().map(|(w, h)| [w, h]),
             "auto_up": g.r.moving_upscale().name(),
-            "range": if g.r.hdr { "hdr" } else { "sdr" },
+            // (chosen, though the screen leaves it no room just now: the page says so, and it comes on by itself)
+            "range": if g.r.hdr || g.hdr_surface.is_some() && g.range == "hdr" && hdr::on_hdr(g.hwnd) { "hdr" } else { "sdr" },
             "hdr_screen": hdr::on_hdr(g.hwnd),
-            "peak_nits": hdr::peak_nits(g.hwnd),
-            "white_nits": g.r.white * 80.0,
+            "peak_nits": hdr::peak_nits(g.hwnd).map(|n| n * hdr::real(g.hwnd)),
+            "white_nits": if g.hdr_surface.is_some() { hdr::sdr_white(g.hwnd).unwrap_or(1.0) } else { g.r.white } * 80.0 * hdr::real(g.hwnd),
+            "system": std::env::consts::OS,
         });
         self.eval(&format!("window.viewer&&viewer.native&&viewer.native.gfx&&viewer.native.gfx({s})"));
     }

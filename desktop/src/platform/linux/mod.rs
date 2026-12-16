@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_compositor::WlCompositor, wl_region::WlRegion, wl_registry::WlRegistry, wl_subcompositor::WlSubcompositor, wl_subsurface::WlSubsurface, wl_surface::WlSurface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_protocols::wp::color_management::v1::client::{
+    wp_color_management_surface_feedback_v1::{self, WpColorManagementSurfaceFeedbackV1}, wp_color_manager_v1::{self, WpColorManagerV1}, wp_image_description_info_v1::{self, WpImageDescriptionInfoV1}, wp_image_description_v1::{self, WpImageDescriptionV1},
+};
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, wp_fractional_scale_v1::{self, WpFractionalScaleV1}};
 use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
 pub use wry::dpi::{PhysicalPosition, PhysicalSize};
@@ -26,7 +29,8 @@ pub mod hdr;
 pub mod wgc;
 
 pub const BACKENDS: &[&str] = &["vulkan"];
-/// 8 bit, sRGB: what a Wayland surface without a colour description is taken for.
+/// 8 bit, sRGB: what a Wayland surface without a colour description is taken for. (HDR is handed over as
+/// floats: main.rs `screen_range` changes the surface when it is chosen.)
 pub const FLOAT_SURFACE: bool = false;
 
 /// What the desktop knows the program by: the name of its .desktop file (cadkit/web/desktop.py), whose
@@ -167,6 +171,10 @@ fn watch_scale() {
         let w = w.borrow();
         let Some((win, was)) = w.as_ref().and_then(|(win, was)| Some((win.upgrade()?, was))) else { return };
         let k = win.scale_factor();
+        if hdr::changed() {
+            // (main.rs asks about the screen when the window has moved)
+            QUEUE.with(|q| q.borrow_mut().push_back((win.id(), WindowEvent::Moved(PhysicalPosition::new(0, 0)))));
+        }
         if was.replace(k) != k {
             settle(&win.win, &win.over, &win.under);
             QUEUE.with(|q| {
@@ -191,6 +199,50 @@ thread_local! {
 struct Wl {
     /// the scale the desktop shows the window at, if it says (1.45, where GTK knows 1 and 2)
     scale: Option<f64>,
+    /// what the desktop would like the picture to be: how bright the screen's white is, and its brightest
+    light: hdr::Light,
+    /// (the same, as it is being told)
+    told: hdr::Light,
+}
+
+// THE SCREEN'S DYNAMIC RANGE, as the desktop says it for the window (and again whenever it changes: another
+// screen, HDR turned on, the brightness of white moved).
+impl Dispatch<WpColorManagerV1, ()> for Wl {
+    fn event(_: &mut Self, _: &WpColorManagerV1, _: wp_color_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WpColorManagementSurfaceFeedbackV1, ()> for Wl {
+    fn event(_: &mut Self, f: &WpColorManagementSurfaceFeedbackV1, e: wp_color_management_surface_feedback_v1::Event, _: &(), c: &Connection, qh: &QueueHandle<Self>) {
+        if let wp_color_management_surface_feedback_v1::Event::PreferredChanged { .. } = e {
+            f.get_preferred_parametric(qh, ());
+            let _ = c.flush();
+        }
+    }
+}
+impl Dispatch<WpImageDescriptionV1, ()> for Wl {
+    fn event(s: &mut Self, d: &WpImageDescriptionV1, e: wp_image_description_v1::Event, _: &(), c: &Connection, qh: &QueueHandle<Self>) {
+        match e {
+            wp_image_description_v1::Event::Ready { .. } => {
+                s.told = hdr::Light::default();
+                d.get_information(qh, ());
+                d.destroy();
+            }
+            wp_image_description_v1::Event::Failed { .. } => d.destroy(),
+            _ => {}
+        }
+        let _ = c.flush();
+    }
+}
+impl Dispatch<WpImageDescriptionInfoV1, ()> for Wl {
+    fn event(s: &mut Self, _: &WpImageDescriptionInfoV1, e: wp_image_description_info_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        use wp_image_description_info_v1::Event as E;
+        match e {
+            E::Luminances { max_lum, reference_lum, .. } => (s.told.white, s.told.peak) = (reference_lum as f32, s.told.peak.max(max_lum as f32)),
+            E::TargetLuminance { max_lum, .. } => s.told.peak = max_lum as f32,
+            E::Primaries { r_x, .. } => s.told.wide = r_x >= 700_000,
+            E::Done => s.light = s.told,
+            _ => {}
+        }
+    }
 }
 
 wayland_client::delegate_noop!(Wl: WpFractionalScaleManagerV1);
@@ -260,7 +312,15 @@ impl Under {
                 m.get_fractional_scale(&parent, &qh, ());
                 port = Some(v.get_viewport(&surface, &qh, ()));
             }
+            if let Ok(m) = globals.bind::<WpColorManagerV1, _, _>(&qh, 1..=1, ()) {
+                m.get_surface_feedback(&parent, &qh, ()).get_preferred_parametric(&qh, ());
+                // (the description, then what is in it)
+                for _ in 0..2 {
+                    queue.roundtrip(&mut wl).map_err(|e| e.to_string())?;
+                }
+            }
             queue.roundtrip(&mut wl).map_err(|e| e.to_string())?;
+            hdr::say(wl.light);
             Ok(Under { conn, surface, sub, port, queue: RefCell::new((queue, wl)), display })
         }
     }
@@ -272,6 +332,7 @@ impl Under {
         let mut q = self.queue.borrow_mut();
         let (queue, wl) = &mut *q;
         let _ = queue.dispatch_pending(wl);
+        hdr::say(wl.light);
         wl.scale.filter(|_| self.port.is_some())
     }
 }
@@ -423,10 +484,19 @@ pub fn create_window(_: &ActiveEventLoop, spec: &Spec) -> (Arc<Window>, String) 
     settle(&win, &over, &window.under);
     let id = window.id();
     let push = move |e: WindowEvent| QUEUE.with(|q| q.borrow_mut().push_back((id, e)));
-    win.connect_delete_event(move |_, _| {
-        push(WindowEvent::CloseRequested);
-        gtk::glib::Propagation::Stop
-    });
+    // CLOSING IS HEARD BEFORE GTK HAS ITS SAY. A drop-down list of a page holds GTK's input ("grab"), on after
+    // the desktop has put the list away for a click elsewhere, and GTK throws away a request to close while
+    // anything holds it: neither the X nor Alt+F4 did anything (user 2026-12-15).
+    gtk::gdk::Event::set_handler(Some({
+        let win = win.clone();
+        move |e: &mut gtk::gdk::Event| {
+            if e.event_type() == gtk::gdk::EventType::Delete && e.window() == win.window() {
+                push(WindowEvent::CloseRequested);
+            } else {
+                gtk::main_do_event(e);
+            }
+        }
+    }));
     // (weak: the window owns the widget that would otherwise own it)
     let me = Arc::downgrade(&window);
     WATCHED.with(|w| *w.borrow_mut() = Some((me.clone(), Cell::new(window.scale_factor()))));

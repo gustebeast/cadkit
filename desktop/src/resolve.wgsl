@@ -74,7 +74,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let lin = clamp(raw, vec3f(0.0), vec3f(1.0));
   let pic = pack4x8unorm(vec4f(srgb(lin), 1.0));
   outp[idx] = pic;
-  if ((G.flags & 64u) != 0u) { shown[idx] = pack_hdr(hdr_out(raw, G.white, G.peak)); return; }
+  if ((G.flags & 64u) != 0u) { shown[idx] = pack_hdr(hdr_out(raw, G.white, G.peak, (G.flags & 256u) != 0u)); return; }
   // A screen that decodes with a plain 2.4 power (flags bit 4: Vulkan on an HDR Windows desktop) is handed
   // the picture encoded for THAT, here, before the 8 bits: re-encoding the 8-bit sRGB in the blit merged 13
   // of the 256 levels and skipped steps in the shadows.

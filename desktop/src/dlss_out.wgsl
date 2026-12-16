@@ -21,6 +21,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let idx = gid.y * G.out.x + gid.x;
   let pic = pack4x8unorm(vec4f(srgb(lin), 1.0));
   outp[idx] = pic;
-  if ((G.flags & 64u) != 0u) { shown[idx] = pack_hdr(hdr_out(raw, G.white, G.peak)); return; }
+  if ((G.flags & 64u) != 0u) { shown[idx] = pack_hdr(hdr_out(raw, G.white, G.peak, (G.flags & 256u) != 0u)); return; }
   shown[idx] = vec2u(select(pic, pack4x8unorm(vec4f(pow(lin, vec3f(1.0 / 2.4)), 1.0)), (G.flags & 16u) != 0u), 0u);
 }
