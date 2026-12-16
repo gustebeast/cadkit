@@ -28,6 +28,7 @@ finds nothing and is a harmless no-op.
     python3.12 cadkit/tools/propagate.py            # push canonical, pull into all consumers
     python3.12 cadkit/tools/propagate.py --dry-run  # show what would happen, change nothing
     python3.12 cadkit/tools/propagate.py --no-push   # skip the upstream push (pull only)
+    python3.12 cadkit/tools/propagate.py --local     # no GitHub at all: pull from the canonical folder
 """
 
 import argparse
@@ -95,6 +96,8 @@ def main():
                     help="show what would happen; make no changes")
     ap.add_argument("--no-push", action="store_true",
                     help="skip pushing the canonical repo to its upstream")
+    ap.add_argument("--local", action="store_true",
+                    help="nothing leaves this machine: consumers pull from the canonical folder itself")
     ap.add_argument("--branch", default="main", help="cadkit branch (default: main)")
     a = ap.parse_args()
 
@@ -116,13 +119,13 @@ def main():
     # Where consumers pull FROM: the canonical's upstream if it has one (the true
     # single source), else the local canonical path (offline dev).
     rc, origin = _git(["remote", "get-url", "origin"], CANON)
-    source = origin.strip() if rc == 0 and origin.strip() else str(CANON)
+    source = origin.strip() if rc == 0 and origin.strip() and not a.local else str(CANON)
 
     print("canonical : %s" % CANON)
     print("upstream  : %s" % source)
 
     # 1. Push canonical so consumers pull a published state, not a local-only one.
-    if not a.no_push and rc == 0 and origin.strip():
+    if not (a.no_push or a.local) and rc == 0 and origin.strip():
         if a.dry_run:
             print("[dry-run] would push canonical -> %s (%s)" % (source, a.branch))
         else:
