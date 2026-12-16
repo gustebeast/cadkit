@@ -8,6 +8,7 @@ Windows path of their own typed in. Import it by bare name from this folder, or
     kicad_cli()      kicad-cli
     kicad_share(..)  a folder of KiCad's own data: kicad_share("footprints")
     cad_python()     [the project's Python 3.12: CadQuery, scipy, numba], a command's start
+    font_file(name)  an installed font, as a file
     state_dir(..)    this machine's folder for what cadkit remembers or caches
 
 Each takes an environment variable first (KICAD_PYTHON, KICAD_CLI, KICAD10_FOOTPRINT_DIR and
@@ -117,3 +118,22 @@ def state_dir(*sub):
     base = (os.environ.get("LOCALAPPDATA") if WINDOWS else os.environ.get("XDG_CACHE_HOME")) \
         or os.path.join(os.path.expanduser("~"), ".cache")
     return os.path.join(base, *sub)
+
+
+def font_file(name, *first):
+    """The file `name` of a font: in one of the folders `first`, else where this system keeps
+    installed fonts (the user's own, then everyone's), else None."""
+    home = os.path.expanduser("~")
+    if WINDOWS:
+        dirs = [os.path.join(os.environ.get("LOCALAPPDATA", home), "Microsoft", "Windows", "Fonts"),
+                os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")]
+    elif sys.platform == "darwin":
+        dirs = [home + "/Library/Fonts", "/Library/Fonts"]
+    else:
+        dirs = [os.path.join(os.environ.get("XDG_DATA_HOME") or home + "/.local/share", "fonts"),
+                home + "/.fonts", "/usr/local/share/fonts", "/usr/share/fonts"]
+    for d in list(first) + dirs:
+        for at, _, files in os.walk(d):
+            if name in files:
+                return os.path.join(at, name)
+    return None
