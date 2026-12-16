@@ -5,6 +5,7 @@ An 0402 beside a QFN (KiCad library footprints) at three gaps, set from the part
 under JLC's recommended 1.0 -- soft, waivable; 1.20 is clear. Then a 10 x 10 can with an 0603 in
 the corner its BOX covers: polygons, not boxes (brain_board C314 / R308 read 0.00 by boxes)."""
 import os
+import sys
 import tempfile
 import wx
 wx.DisableAsserts()
