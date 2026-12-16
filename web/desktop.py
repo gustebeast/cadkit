@@ -50,9 +50,9 @@ it can be pinned from. Anywhere else the model is shown in the browser.
 
 NVIDIA's DLSS Ray Reconstruction is built in when NVIDIA's DLSS SDK is on this machine
 (`dlss_sdk()`: `CADKIT_DLSS_SDK`, else `sdk/` beside the build, else the new_codes
-tracer's), and its two DLLs are put beside the program. It is used unless
-DESK_DLSS=0, on an RTX card. NVIDIA's SDK licence applies to those DLLs: they are
-never put in a repository. Windows only.
+tracer's), and its two libraries are put beside the program. It is used unless
+DESK_DLSS=0, on an RTX card. NVIDIA's SDK licence applies to those files: they are
+never put in a repository.
 """
 
 from __future__ import annotations
@@ -323,35 +323,53 @@ def find_cargo():
     return None, {}
 
 
-# the DLLs DLSS Ray Reconstruction needs beside the program (both: without the second NGX says "not supported")
-DLSS_DLLS = ("nvngx_dlssd.dll", "nvngx_dlss.dll")
+# what DLSS Ray Reconstruction needs beside the program (both: without the second NGX says "not supported")
+DLSS_LIBS = (("nvngx_dlssd.dll", "nvngx_dlss.dll") if WINDOWS
+             else ("libnvidia-ngx-dlssd.so.*", "libnvidia-ngx-dlss.so.*"))      # (the version is in the name)
+
+
+def _dlss_libs(folder):
+    """DLSS's own files in `folder`, or [] if one of them is missing."""
+    found = [sorted(pathlib.Path(folder).glob(d)) for d in DLSS_LIBS]
+    return [f[-1] for f in found] if all(found) else []
 
 
 def dlss_sdk():
-    """(the DLSS DLLs' folder, extra environment for cargo) when NVIDIA's DLSS SDK is on this
-    machine, else None. A folder holding DLSS/ (NVIDIA's SDK), Vulkan-Headers/ (Khronos', named
-    as VULKAN_SDK) and clang/ (any folder below it with libclang.dll, e.g. the PyPI wheel's)."""
-    if not WINDOWS:
-        return None
+    """(the folder of DLSS's libraries, extra environment for cargo) when NVIDIA's DLSS SDK is on this
+    machine, else None. A folder holding DLSS/ (NVIDIA's SDK, github.com/NVIDIA/DLSS at the version
+    dlss_wgpu names: its include/ and lib/<this system>/ are enough) and Vulkan-Headers/ (Khronos', named as
+    VULKAN_SDK); on Windows clang/ too (any folder below it with libclang.dll, e.g. the PyPI wheel's), on
+    Linux the system's libclang."""
     roots = [os.environ.get("CADKIT_DLSS_SDK"), str(home() / "sdk")]
     if os.environ.get("LOCALAPPDATA"):
         roots.append(str(pathlib.Path(os.environ["LOCALAPPDATA"]) / "new_codes-tracer" / "sdk"))
     for root in filter(None, roots):
         root = pathlib.Path(root)
-        dlls = root / "DLSS" / "lib" / "Windows_x86_64" / "rel"
-        if not all((dlls / d).is_file() for d in DLSS_DLLS) or not (root / "Vulkan-Headers" / "include").is_dir():
+        libs = root / "DLSS" / "lib" / ("Windows_x86_64" if WINDOWS else "Linux_x86_64") / "rel"
+        if not _dlss_libs(libs):
             continue
-        clang = next((f.parent for f in (root / "clang").rglob("libclang.dll")), None) if (root / "clang").is_dir() else None
-        if clang is None:
+        headers = root / "Vulkan-Headers"
+        if not WINDOWS and not (headers / "include").is_dir():
+            headers = pathlib.Path("/usr")                      # (the distribution's vulkan-headers)
+        if not (headers / "include" / "vulkan" / "vulkan.h").is_file():
             continue
-        return dlls, {"DLSS_SDK": str(root / "DLSS"), "VULKAN_SDK": str(root / "Vulkan-Headers"), "LIBCLANG_PATH": str(clang)}
+        env = {"DLSS_SDK": str(root / "DLSS"), "VULKAN_SDK": str(headers)}
+        if WINDOWS:
+            clang = next((f.parent for f in (root / "clang").rglob("libclang.dll")), None) if (root / "clang").is_dir() else None
+            if clang is None:
+                continue
+            env["LIBCLANG_PATH"] = str(clang)
+        elif not any(glob.glob(d + "/libclang*.so*") for d in ("/usr/lib", "/usr/lib64", "/usr/lib/*-linux-gnu", "/usr/lib/llvm*/lib")):
+            print("cadkit desktop: NVIDIA's DLSS SDK is here, but not libclang (Arch: clang): built without DLSS")
+            continue
+        return libs, env
     return None
 
 
-def _put_dlls(src_dir, dst_dir):
-    for d in DLSS_DLLS:
-        a, b = src_dir / d, dst_dir / d
-        if a.is_file() and not (b.is_file() and b.stat().st_size == a.stat().st_size):
+def _put_dlss(src_dir, dst_dir):
+    for a in _dlss_libs(src_dir):
+        b = dst_dir / a.name
+        if not (b.is_file() and b.stat().st_size == a.stat().st_size):
             shutil.copy2(a, b)
 
 
@@ -377,7 +395,7 @@ def build():
     if r.returncode != 0:
         raise SystemExit("cadkit desktop: the build failed")
     if dlss:
-        _put_dlls(dlss[0], built().parent)
+        _put_dlss(dlss[0], built().parent)
 
 
 def quit_app(wait=10.0):
@@ -399,7 +417,7 @@ def install():
     replaced): it is asked to quit first. Returns (installed anew, an app was quit)."""
     src, dst = built(), program()
     dst.parent.mkdir(parents=True, exist_ok=True)
-    _put_dlls(src.parent, dst.parent)
+    _put_dlss(src.parent, dst.parent)
     _menu_entry()
     if dst.exists() and (dst.stat().st_size, int(dst.stat().st_mtime)) == (src.stat().st_size, int(src.stat().st_mtime)):
         return False, False
