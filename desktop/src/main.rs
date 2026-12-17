@@ -1273,6 +1273,8 @@ impl App {
             "peak_nits": hdr::peak_nits(g.hwnd).map(|n| n * hdr::real(g.hwnd)),
             "white_nits": if g.hdr_surface.is_some() { hdr::sdr_white(g.hwnd).unwrap_or(1.0) } else { g.r.white } * 80.0 * hdr::real(g.hwnd),
             "system": std::env::consts::OS,
+            "framegen": framegen_on(),
+            "framegen_why": if framegen_there() { "" } else { "needs NVIDIA's Smooth Motion in the Linux driver" },
         });
         self.eval(&format!("window.viewer&&viewer.native&&viewer.native.gfx&&viewer.native.gfx({s})"));
     }
@@ -2033,6 +2035,18 @@ fn hand_over(args: &Args, port: u16) -> bool {
     r.is_some()
 }
 
+const FRAMEGEN: &str = "NVPRESENT_ENABLE_SMOOTH_MOTION";
+
+/// NVIDIA's Smooth Motion: a Vulkan layer of its Linux driver that puts a picture of its own between every two
+/// the program shows. (DLSS Frame Generation itself is a Windows library; NVIDIA has none for Linux.)
+fn framegen_there() -> bool {
+    cfg!(target_os = "linux") && ["/usr/share", "/etc"].iter().any(|d| std::fs::read_to_string(format!("{d}/vulkan/implicit_layer.d/nvidia_layers.json")).is_ok_and(|s| s.contains(FRAMEGEN)))
+}
+
+fn framegen_on() -> bool {
+    framegen_there() && std::env::var(FRAMEGEN).is_ok_and(|v| v == "1")
+}
+
 fn main() {
     cap::attach_console();
     let mut a = std::env::args().skip(1);
@@ -2067,6 +2081,10 @@ fn main() {
         args.url = Some("http://127.0.0.1:8161/".into());
     }
     let app = args.url.is_none();
+    // (Vulkan looks for its layers once, when it is first loaded: before anything else, and no other thread runs)
+    if app && framegen_there() && std::env::var(FRAMEGEN).is_err() && Prefs::load(&prefs_file(&args)).framegen {
+        unsafe { std::env::set_var(FRAMEGEN, "1") };
+    }
     let port = door::port(args.port, args.probe);
     if app {
         if hand_over(&args, port) {
