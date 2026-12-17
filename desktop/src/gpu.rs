@@ -1259,6 +1259,13 @@ impl Renderer {
         raw.chunks_exact(16).map(|c| (f32::from_le_bytes([c[4], c[5], c[6], c[7]]), u32::from_le_bytes([c[12], c[13], c[14], c[15]]))).collect()
     }
 
+    /// About what one sample a pixel of the picture AT REST will take, from the moving frame just drawn.
+    pub fn rest_ms(&self, gpu_ms: f64, spf: u32) -> f64 {
+        let small = if self.small { self.moving_size() } else { None };
+        let ratio = small.map_or(1.0, |(w, h)| (self.size.0 as f64 * self.size.1 as f64) / (w as f64 * h as f64).max(1.0));
+        gpu_ms / spf.max(1) as f64 * ratio
+    }
+
     /// Samples a frame follow the card: as many as fit the time a frame may take (`budget_ms`, which the
     /// shell sets from the display's refresh), found from the time the last frame DID take, so a slower
     /// card gives fewer samples at the same frame rate instead of fewer frames.

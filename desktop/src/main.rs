@@ -478,6 +478,8 @@ struct App {
     last_msg: Instant,
     /// when to go on refining the picture, if that was put off
     refine_at: Option<Instant>,
+    /// how long the view must have stood still before the picture at rest is begun, if longer than `Gfx::hold`
+    rest_hold: Duration,
     last_present: Instant,
     t_dirty: Instant,
     converge_ms: f64,
@@ -1097,8 +1099,13 @@ impl App {
         // the page). A moving frame is done a moment before the page says the next view; a refining frame
         // begun in that moment kept the window's thread, and the view after it, waiting for a picture that
         // was thrown away at once: a moving frame in every few was lost to one.
-        if !changed && self.last_msg.elapsed() < g.hold {
-            self.refine_at = Some(self.last_msg + g.hold);
+        // AND AT LEAST ABOUT AS LONG AS SUCH A FRAME TAKES (`rest_hold`): with a moving frame traced at a ninth of
+        // the picture, the frame at rest is 100 ms against its 15, and the page, kept waiting by the moving
+        // frame, says its next view 20 ms on: 15 of them got in between the frames of a four second drag, each
+        // a hitch, the more the DLSS setting enlarges (user, 2026-12-17).
+        let hold = g.hold.max(self.rest_hold);
+        if !changed && self.last_msg.elapsed() < hold {
+            self.refine_at = Some(self.last_msg + hold);
             return;
         }
         let t0 = Instant::now();
@@ -1116,6 +1123,9 @@ impl App {
         let t1 = Instant::now();
         g.r.wait(idx);
         let gm = t1.elapsed().as_secs_f64() * 1e3;
+        if changed {
+            self.rest_hold = Duration::from_secs_f64((1.5e-3 * g.r.rest_ms(gm, spf)).min(0.25));
+        }
         g.r.note_frame(changed, gm);
         g.r.queue.present(frame);
         tr(|| format!("frame {:.2} ms (gpu {gm:.2}){}", t0.elapsed().as_secs_f64() * 1e3, if changed { "" } else { " still" }));
@@ -2111,6 +2121,7 @@ fn main() {
         start: now,
         last_msg: now,
         refine_at: None,
+        rest_hold: Duration::ZERO,
         last_present: now,
         t_dirty: now,
         converge_ms: 0.0,
