@@ -11,7 +11,9 @@ use std::path::PathBuf;
 pub struct Prefs {
     /// DLSS Ray Reconstruction cleans the moving picture, where the card has it
     pub dlss: bool,
+    /// ("off" in the file is "auto" in the settings window, as it was before there was a real off: "none")
     pub upscale: Upscale,
+    pub no_upscale: bool,
     /// the tracer's own denoiser (when DLSS is not cleaning the picture)
     pub denoise: bool,
     /// "auto" (Vulkan, else DX12), "vulkan" or "dx12": at the next start
@@ -30,7 +32,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { dlss: true, upscale: Upscale::Off, denoise: true, backend: "auto".into(), surface: "auto".into(), range: "hdr".into(), layers: false, light: 3 }
+        Prefs { dlss: true, upscale: Upscale::Off, no_upscale: false, denoise: true, backend: "auto".into(), surface: "auto".into(), range: "hdr".into(), layers: false, light: 3 }
     }
 }
 
@@ -48,6 +50,11 @@ impl Prefs {
         }
         if let Some(u) = v["upscale"].as_str().and_then(Upscale::parse) {
             p.upscale = u;
+            p.no_upscale = false;
+        }
+        if v["upscale"] == "none" {
+            p.upscale = Upscale::Off;
+            p.no_upscale = true;
         }
         if let Some(b) = v["denoise"].as_bool() {
             p.denoise = b;
@@ -72,7 +79,7 @@ impl Prefs {
 
     pub fn to_json(&self) -> Value {
         json!({
-            "dlss": self.dlss, "upscale": self.upscale.name(), "denoise": self.denoise,
+            "dlss": self.dlss, "upscale": if self.no_upscale { "none" } else { self.upscale.name() }, "denoise": self.denoise,
             "backend": self.backend, "surface": self.surface, "range": self.range, "light": self.light, "layers": self.layers,
         })
     }

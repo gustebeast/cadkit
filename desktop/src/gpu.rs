@@ -324,6 +324,8 @@ pub struct Renderer {
     /// DLSS enlarges the picture while it moves (see `Upscale`; `set_upscale`): at least this much...
     #[cfg_attr(not(feature = "dlss"), allow(dead_code))]
     upscale: Upscale,
+    /// never enlarged, not even to keep floor_ms()
+    no_upscale: bool,
     /// ...and more if a moving frame would otherwise take longer than floor_ms() (`note_frame`)
     #[cfg_attr(not(feature = "dlss"), allow(dead_code))]
     auto_up: Upscale,
@@ -489,6 +491,7 @@ impl Renderer {
             dlss: None,
             dlss_on: true,
             upscale: Upscale::Off,
+            no_upscale: false,
             auto_up: Upscale::Off,
             slow: 0,
             fast: 0,
@@ -750,8 +753,9 @@ impl Renderer {
     }
 
     /// The enlarging a moving frame gets now: what is set, or more to keep floor_ms().
+    /// (none at all when the user wants none, however slow)
     pub fn moving_upscale(&self) -> Upscale {
-        self.upscale.max(self.auto_up)
+        if self.no_upscale { Upscale::Off } else { self.upscale.max(self.auto_up) }
     }
 
     /// DLSS's enlarging to the picture's size in `mode`, made now if it has not been. False: it cannot be.
@@ -780,9 +784,11 @@ impl Renderer {
 
     /// DLSS's enlarging, made again for the picture's size; the picture starts again.
     /// (each mode's enlarging is made when it is first wanted, and kept: see `want_up`)
-    pub fn set_upscale(&mut self, u: Upscale) {
-        if self.upscale != u {
+    pub fn set_upscale(&mut self, u: Upscale, never: bool) {
+        if self.upscale != u || self.no_upscale != never {
             self.upscale = u;
+            self.no_upscale = never;
+            self.auto_up = Upscale::Off;
             self.invalidate();
         }
     }
@@ -1294,7 +1300,7 @@ impl Renderer {
         // one sample a pixel is traced smaller, DLSS enlarging it a mode more; back down a mode once the frame
         // would be well inside it there. A few frames in a row each way: one slow frame is not a slow card.
         #[cfg(feature = "dlss")]
-        if changed && self.dlss_on && self.dlss_ready() {
+        if changed && self.dlss_on && !self.no_upscale && self.dlss_ready() {
             let now = self.moving_upscale();
             let lower = self.upscale.max(self.auto_up.down());
             if gpu_ms > 0.9 * floor_ms() && self.settings.spf_moving <= 1 && now != Upscale::Ultra {

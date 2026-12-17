@@ -1732,7 +1732,7 @@
   // through the shell (viewer.native.gfx; desktop/src/prefs.rs keeps them between runs).
   // What this client cannot do is greyed, and says why when pointed at.
   const gfx = { open: false, info: null };
-  const UPSCALE = [['off', 'auto (keeps 24 fps)'], ['quality', 'quality (1.5x)'], ['balanced', 'balanced (1.7x)'],
+  const UPSCALE = [['none', 'off'], ['off', 'auto (keeps 24 fps)'], ['quality', 'quality (1.5x)'], ['balanced', 'balanced (1.7x)'],
                    ['performance', 'performance (2x)'], ['ultra', 'ultra performance (3x)']];
   const escH = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   // a reason, short enough to stand in an option's text
@@ -1783,7 +1783,7 @@
     // DLSS's enlarging while the picture moves
     const uw = dw || (den !== 'dlss' ? 'upscaling is done by DLSS: choose DLSS ray reconstruction for denoising' : '');
     // ("auto" traces a moving frame smaller only when it would otherwise fall under 24 fps; without DLSS, never)
-    row('upscaling', 'upscale', UPSCALE.map(([v, t]) => [v, v === 'off' && uw ? 'off' : t, v === 'off' ? '' : uw]), p && !uw ? p.upscale : 'off',
+    row('upscaling', 'upscale', UPSCALE.map(([v, t]) => [v, t, v === 'none' ? '' : uw]), p && !uw ? p.upscale : 'none',
         !NATIVE || !i ? '' : uw ? 'no 24 fps floor without DLSS' :
         i.moving ? `traced at ${i.moving[0]}×${i.moving[1]} while moving, ${i.size[0]}×${i.size[1]} at rest` : `traced at full size while moving (${i.size[0]}×${i.size[1]})`);
     // the two that take effect when the app is next started

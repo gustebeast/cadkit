@@ -1229,7 +1229,7 @@ impl App {
         let Some(g) = self.gfx.as_mut() else { return };
         let p = &self.prefs;
         g.r.set_dlss_on(p.dlss);
-        g.r.set_upscale(p.upscale);
+        g.r.set_upscale(p.upscale, p.no_upscale);
         if g.r.settings.denoise != p.denoise {
             g.r.settings.denoise = p.denoise;
             g.r.invalidate();
