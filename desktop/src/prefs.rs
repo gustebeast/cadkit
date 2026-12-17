@@ -26,14 +26,11 @@ pub struct Prefs {
     pub light: u8,
     /// the printed look: each part's layers drawn on its surfaces (appearance only)
     pub layers: bool,
-    /// a picture made up between every two drawn (NVIDIA's Smooth Motion: the driver's own layer, Linux): at the
-    /// next start
-    pub framegen: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { dlss: true, upscale: Upscale::Off, denoise: true, backend: "auto".into(), surface: "auto".into(), range: "hdr".into(), layers: false, light: 3, framegen: false }
+        Prefs { dlss: true, upscale: Upscale::Off, denoise: true, backend: "auto".into(), surface: "auto".into(), range: "hdr".into(), layers: false, light: 3 }
     }
 }
 
@@ -70,9 +67,6 @@ impl Prefs {
         if let Some(b) = v["layers"].as_bool() {
             p.layers = b;
         }
-        if let Some(b) = v["framegen"].as_bool() {
-            p.framegen = b;
-        }
         p
     }
 
@@ -80,7 +74,6 @@ impl Prefs {
         json!({
             "dlss": self.dlss, "upscale": self.upscale.name(), "denoise": self.denoise,
             "backend": self.backend, "surface": self.surface, "range": self.range, "light": self.light, "layers": self.layers,
-            "framegen": self.framegen,
         })
     }
 
