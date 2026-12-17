@@ -478,6 +478,8 @@ struct App {
     last_msg: Instant,
     /// when to go on refining the picture, if that was put off
     refine_at: Option<Instant>,
+    /// the enlarging and the picture's size the settings window was last told of: told again when they change
+    gfx_said: Option<(gpu::Upscale, (u32, u32))>,
     /// how long the view must have stood still before the picture at rest is begun, if longer than `Gfx::hold`
     rest_hold: Duration,
     last_present: Instant,
@@ -1151,6 +1153,11 @@ impl App {
         } else {
             g.window.request_redraw();
         }
+        // ("auto" has gone to another mode, or the window to another size: the settings window says the new one)
+        let is = (g.r.moving_upscale(), g.r.size());
+        if self.gfx_said.is_some_and(|s| s != is) {
+            self.push_gfx();
+        }
         // a change of tab: when its first picture was on screen, and when its resting one
         if let Some(s) = self.shell.as_mut() {
             if let Some(sw) = s.switch.as_mut() {
@@ -1245,8 +1252,12 @@ impl App {
             if screen_range(g) {
                 g.window.request_redraw();
             }
+            // (the size a moving frame is traced at, known though none has been drawn since the mode or the
+            // window's size changed: it said "full size" beside "ultra performance", user 2026-12-17)
+            g.r.ready_moving();
         }
         let Some(g) = self.gfx.as_ref() else { return };
+        self.gfx_said = Some((g.r.moving_upscale(), g.r.size()));
         let s = json!({
             "prefs": self.prefs.to_json(),
             "backend": g.backend,
@@ -2121,6 +2132,7 @@ fn main() {
         start: now,
         last_msg: now,
         refine_at: None,
+        gfx_said: None,
         rest_hold: Duration::ZERO,
         last_present: now,
         t_dirty: now,

@@ -740,6 +740,15 @@ impl Renderer {
         None
     }
 
+    /// `moving_size` before any frame has been drawn in this mode: DLSS's enlarging for it is made, which is
+    /// what knows the size.
+    pub fn ready_moving(&mut self) {
+        #[cfg(feature = "dlss")]
+        if self.dlss_on {
+            self.want_up(self.moving_upscale());
+        }
+    }
+
     /// The enlarging a moving frame gets now: what is set, or more to keep floor_ms().
     pub fn moving_upscale(&self) -> Upscale {
         self.upscale.max(self.auto_up)
