@@ -1914,7 +1914,7 @@
                   bg: BACKDROP.clone().convertLinearToSRGB().toArray() };
       Object.assign(m, nat.env, { glb: nat.glb });
     }
-    for (const k in m) { m.t = 'view'; window.ipc.postMessage(JSON.stringify(m)); keptAt = 1; return true; }
+    for (const k in m) { m.t = 'view'; window.ipc.postMessage(JSON.stringify(m)); keptAt = 1; movedAt = performance.now(); return true; }
     if (keptAt === 1) keptAt = performance.now() + 400;          // the view has stopped changing:
     else if (keptAt > 1 && performance.now() > keptAt) { keptAt = 0; if (restored) keepState(); }   // keep it, once
     return false;
@@ -2313,6 +2313,18 @@
              `<text x="${(x * t).toFixed(1)}" y="${(y * t).toFixed(1)}" fill="${colour}">${name}</text></g>`;
     }).join('');
   }
+  // WEBKIT ON LINUX GIVES A PAGE ABOUT 62 FRAMES A SECOND WHATEVER THE SCREEN HAS (its clock is the screen's only
+  // where the driver lends it one; NVIDIA's does not). The picture is not the page's, so while the view moves
+  // the page goes by a timer instead and the shell draws as many views as the card can. And the glide, which
+  // three.js takes a share of at each UPDATE, is kept by the clock: what it is at 240 a second. At 62 the view
+  // trailed the hand four times as long as on the same screen on Windows (user, 2026-12-17).
+  const OWN_CLOCK = NATIVE && !/Chrome/.test(navigator.userAgent);
+  let movedAt = 0;
+  function nextTick(now) {
+    const t = performance.now();
+    if (OWN_CLOCK && quality === 3 && t - movedAt < 250) setTimeout(() => tick(performance.now()), Math.max(0, 4 - (t - now)));
+    else requestAnimationFrame(tick);
+  }
   function tick(now) {
     if (now - last > 250) stalled = true;               // a hidden tab, a load: not a slow device
     const dt = Math.min((now - last) / 1000, 0.05); last = now;
@@ -2323,6 +2335,7 @@
       fpsT = now; fpsN = 0;
     }
     applyRig(dt);
+    if (OWN_CLOCK) controls.dampingFactor = 1 - 0.92 ** (Math.max(dt, 0.001) * 240);
     controls.update();
     axesDraw();
     if (NATIVE) { camera.updateMatrixWorld(); scene.updateMatrixWorld(); }   // no model is drawn to bring them up to date
@@ -2334,7 +2347,7 @@
     }
     renderer.info.reset();
     drawFrame();
-    requestAnimationFrame(tick);
+    nextTick(now);
   }
   // for poking at it from the console (and for the checks that drive the page)
   window.viewer = { renderer, scene, camera, controls, sec, setSection, undo, viewFrom, setQuality, get quality() { return quality; }, key, THREE,
