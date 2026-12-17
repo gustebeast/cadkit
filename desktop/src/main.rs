@@ -105,6 +105,8 @@ struct Gfx {
     /// the app's tab strip and projects list
     strip: Option<Page>,
     ctx: wry::WebContext,
+    /// whose files each page address is for (tabs::key -> the project's folder, the page's own file if not built in)
+    hosts: tabs::Hosts,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     r: Renderer,
@@ -386,14 +388,22 @@ addEventListener('keydown', e => {
 /// A tab's page: the viewer page from this program, the project's files from its folder, under the
 /// project's own address (tabs::respond, tabs::url). The files are read off the window's thread.
 fn tab_view(g: &mut Gfx, proxy: &EventLoopProxy<Ev>, id: u64, dir: &Path, page: Option<&Path>, at: wry::Rect) -> Result<Page, String> {
-    let (d, p, proxy) = (dir.to_path_buf(), page.map(Path::to_path_buf), proxy.clone());
-    let b = wry::WebViewBuilder::new_with_web_context(&mut g.ctx)
-        .with_transparent(true)
-        .with_initialization_script(APP_INIT)
-        .with_asynchronous_custom_protocol("cadkit".into(), move |_, req, responder| {
-            let (d, p) = (d.clone(), p.clone());
-            std::thread::spawn(move || responder.respond(tabs::respond(&d, p.as_deref(), &req)));
-        })
+    let proxy = proxy.clone();
+    g.hosts.lock().unwrap().insert(tabs::key(dir), (dir.to_path_buf(), page.map(Path::to_path_buf)));
+    // WebKitGTK has the protocol once for all the pages of the context (a second one is refused, and the tab
+    // would have no page), WebView2 for each page: so whichever page's handler is asked, the address says
+    // whose files they are.
+    let there = g.ctx.is_custom_protocol_registered("cadkit");
+    let mut b = wry::WebViewBuilder::new_with_web_context(&mut g.ctx).with_transparent(true).with_initialization_script(APP_INIT);
+    if !there {
+        let hosts = g.hosts.clone();
+        b = b.with_asynchronous_custom_protocol("cadkit".into(), move |_, req, responder| {
+            let host = req.uri().host().and_then(|h| h.split('.').next()).unwrap_or("").to_string();
+            let whose = hosts.lock().unwrap().get(&host).cloned();
+            std::thread::spawn(move || responder.respond(tabs::respond_for(whose, &req)));
+        });
+    }
+    let b = b
         .with_url(tabs::url(dir))
         .with_ipc_handler(move |req: wry::http::Request<String>| {
             tr(|| format!("ipc in tab {id} {}", kind(req.body())));
@@ -747,7 +757,7 @@ fn init_gfx(event_loop: &ActiveEventLoop, args: &Args, prefs: &Prefs, proxy: Eve
             let _ = strip.focus();
         }
         let hold = Duration::from_secs_f32(2.5 / hz.max(1.0));
-        return with_curve(Gfx { webview: None, strip: Some(strip), ctx, surface, config, r, window, hwnd, backend, hold, monitor: None, info, dlss_why, budget_auto, hdr_surface, range: range.clone() }, said);
+        return with_curve(Gfx { webview: None, strip: Some(strip), ctx, hosts: Default::default(), surface, config, r, window, hwnd, backend, hold, monitor: None, info, dlss_why, budget_auto, hdr_surface, range: range.clone() }, said);
     }
     let mut init = String::from("window.cadkitNative = true;\n");
     if args.selftest {
@@ -781,7 +791,7 @@ fn init_gfx(event_loop: &ActiveEventLoop, args: &Args, prefs: &Prefs, proxy: Eve
         let _ = webview.focus();
     }
     let hold = Duration::from_secs_f32(2.5 / hz.max(1.0));
-    with_curve(Gfx { webview: Some(webview), strip: None, ctx, surface, config, r, window, hwnd, backend, hold, monitor: None, info, dlss_why, budget_auto, hdr_surface, range }, said)
+    with_curve(Gfx { webview: Some(webview), strip: None, ctx, hosts: Default::default(), surface, config, r, window, hwnd, backend, hold, monitor: None, info, dlss_why, budget_auto, hdr_surface, range }, said)
 }
 
 /// A message's kind, for the trace.

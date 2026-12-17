@@ -198,6 +198,17 @@ fn answer(code: u16, kind: &str, body: Vec<u8>) -> Response<Cow<'static, [u8]>> 
     Response::builder().status(code).header("Content-Type", kind).header("Cache-Control", "no-store").body(Cow::Owned(body)).unwrap()
 }
 
+/// Every project a page has been made for: key(dir) -> (its folder, the page's own file if not the built-in one).
+pub type Hosts = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, (PathBuf, Option<PathBuf>)>>>;
+
+/// The answer to a page's request, for the project its address is of (none: nobody's).
+pub fn respond_for(whose: Option<(PathBuf, Option<PathBuf>)>, req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    match whose {
+        Some((dir, page)) => respond(&dir, page.as_deref(), req),
+        None => answer(404, "text/plain; charset=utf-8", b"no such project".to_vec()),
+    }
+}
+
 /// What cadkit.web.view's server answers, answered from here: the page (the one built into this program,
 /// or `page`, a file, for working on the page itself), the model folder's files as they are on disk now,
 /// and the two small questions the page asks its server.
