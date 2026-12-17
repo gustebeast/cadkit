@@ -1786,8 +1786,12 @@
     row('upscaling', 'upscale', UPSCALE.map(([v, t]) => [v, v === 'off' && uw ? 'off' : t, v === 'off' ? '' : uw]), p && !uw ? p.upscale : 'off',
         !NATIVE || !i ? '' : uw ? 'no 24 fps floor without DLSS' :
         i.moving ? `traced at ${i.moving[0]}×${i.moving[1]} while moving, ${i.size[0]}×${i.size[1]} at rest` : `traced at full size while moving (${i.size[0]}×${i.size[1]})`);
-    // the two that take effect when the app is next started
+    // the ones that take effect when the app is next started
     const next = (want, now) => want !== now ? ' · changes when the app is next started' : '';
+    // a made-up picture between every two drawn: twice the pictures, each shown about half a drawn frame later
+    const fw = !NATIVE ? 'only in the desktop app' : !i ? deskWhy : i.framegen_why || '';
+    row('frame generation', 'framegen', [[0, 'off', ''], [1, 'NVIDIA Smooth Motion (2x)', fw]], p && p.framegen ? 1 : 0,
+        !NATIVE || !i || fw ? '' : (i.framegen ? 'in use' : 'not in use') + next(!!p.framegen, !!i.framegen));
     const api = p && (p.backend === 'auto' ? 'vulkan' : p.backend), names = { vulkan: 'Vulkan', dx12: 'DX12' };
     const apis = i && i.system === 'linux' ? [['auto', 'Vulkan', '']]
       : [['auto', 'auto (Vulkan, else DX12)', deskWhy], ['vulkan', 'Vulkan', deskWhy], ['dx12', 'DX12', deskWhy]];
@@ -1983,7 +1987,7 @@
     if (!NATIVE) return;                                 // (in a browser the rest has the one choice it can have)
     const v = el.value;
     // (the denoiser is two of the shell's settings: DLSS while moving, the tracer's own at rest)
-    const set = k === 'denoiser' ? { dlss: v === 'dlss', denoise: v !== 'none' } : { [k]: v };
+    const set = k === 'denoiser' ? { dlss: v === 'dlss', denoise: v !== 'none' } : k === 'framegen' ? { framegen: +v === 1 } : { [k]: v };
     window.ipc.postMessage(JSON.stringify({ t: 'gfx', set }));   // the shell answers with all of it
   });
 
