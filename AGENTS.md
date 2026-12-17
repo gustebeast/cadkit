@@ -660,6 +660,12 @@ prove the error dropped. `thin_sites` and `Printed` are hints: on the sample par
 fin called POINT printed whole, and only a 0.25 one was dropped. A single-layer EXCESS or MISSING
 sitting on a ZSTEP is the same flat face between layers, not an outline error.
 
+**SEAM: a lone bead that is its own short stroke prints as a slit at each end** (a user's part, 2026-12-17:
+five slits in 0.9 walls that were two beads thick further along). A wall is two beads all round, or one bead
+as a whole closed loop, never two beads to one and back. Where there is no room for two, open the thin spot
+with a slot. Slice a new or changed part that has SINGLE sites in print_check. This runs on demand (10-20 s
+a part, nearly all of it the slicer): it is not part of a build or a gate.
+
 It runs Bambu Studio's command line with its own --datadir and raises if the set of open windows
 changes. It never opens one.
 

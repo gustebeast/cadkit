@@ -9,10 +9,17 @@ beads are measured against the same layer of the same mesh:
     MISSING  model outline no bead reaches: by how far the outline stands off the beads
     EXCESS   bead standing outside the model: by how far
     ZSTEP    a flat face between layers: by how far the nearest layer boundary misses it
+    SEAM     a lone bead laid as a short stroke of its own, over and over in one place: its two ends
+             stop against their neighbours at the same spots every layer, and print as slits
 
 A site is a connected run of one kind over MIN_ERR, ranked by the volume of the error. A sharp
 square corner under a 0.82 bead is 0.17 by geometry alone, which is why MIN_ERR sits over it.
 Nothing here decides what to change: it says what the slicer laid.
+
+WHY SEAM (a user's print, 2026-12-17): a 0.9 wall that is two beads further along is not a thin loop, it is an
+OPEN stroke. No plastic is missing on paper, so MISSING never saw it; the part came off the bed with a
+slit at each end of each one. Give the wall two beads all round, or let the lone bead be one closed loop.
+The G-code is in hand by then, so looking costs a few hundredths of a second a part.
 
 THE SLICER IS RUN, NEVER LINKED OR REIMPLEMENTED. Bambu Studio's command line runs headless with
 its own --datadir (a folder of ours, so it shares no config with an open window) and a run that
@@ -77,6 +84,9 @@ BED_CENTRE = np.array([128.0, 128.0])
 
 MIN_ERR = 0.20           # an error smaller than this is not a site (a square corner is 0.17)
 STEP = 0.10              # bead and outline sample spacing
+SEAM_LONG = 2.0          # a lone open stroke this long is a SEAM (0.5 gap fills print sound)
+SEAM_NEAR = 0.8          # its ends are "the same spots" within a bead from layer to layer
+SEAM_LAYERS = 3          # on this many layers
 ZSTEP_MIN = 0.05         # a flat face this far off a layer boundary is reported
 VOXEL = 0.5              # samples this close are one site
 NOT_MODEL = ("Custom", "Support", "Brim", "Skirt", "Prime tower", "Wipe")
@@ -155,7 +165,8 @@ def run_slicer(stl, work, settings):
     before = _windows()
     cmd = list(SLICER)
     if cmd[0] == "flatpak":
-        cmd[2:2] = ["--filesystem=%s" % p for p in (work.resolve(), pathlib.Path(stl).resolve().parent)]
+        cmd[2:2] = ["--filesystem=%s" % p for p in
+                     {work.resolve(), pathlib.Path(stl).resolve().parent, pathlib.Path(settings[0]).resolve().parent}]
     r = subprocess.run(cmd + ["--datadir", str(data),
                         "--load-settings", "%s;%s" % (settings[0], settings[1]),
                         "--load-filaments", str(settings[2]), "--curr-bed-type", BED,
@@ -181,16 +192,18 @@ def parse_gcode(text):
     dia = float(re.search(r"; filament_diameter = ([\d.]+)", text).group(1))
     area = math.pi * dia * dia / 4.0
     layers, cur, feat, x, y, h, z = [], None, "", None, None, None, None
+    stroke, broken = 0, True                         # a stroke: wall beads with no travel between them
     num = re.compile(r"([XYE])(-?[\d.]+)")
     for line in text.splitlines():
         if line.startswith("; Z_HEIGHT:"):
             z = float(line.split(":")[1])
         elif line.startswith("; LAYER_HEIGHT:"):
             h = float(line.split(":")[1])
-            cur = {"z": z - h / 2.0, "h": h, "seg": [], "w": [], "wall": []}
+            cur = {"z": z - h / 2.0, "h": h, "seg": [], "w": [], "wall": [], "stroke": []}
             layers.append(cur)
+            broken = True
         elif line.startswith("; FEATURE:"):
-            feat = line.split(":")[1].strip()
+            feat, broken = line.split(":")[1].strip(), True
         elif line.startswith(("G1 ", "G0 ")):
             f = dict((k, float(v)) for k, v in num.findall(line))
             nx, ny = f.get("X", x), f.get("Y", y)
@@ -203,6 +216,10 @@ def parse_gcode(text):
                     cur["seg"].append((x, y, nx, ny))
                     cur["w"].append(w)
                     cur["wall"].append("wall" in feat.lower())
+                    stroke, broken = stroke + broken, False
+                    cur["stroke"].append(stroke)
+            elif (nx, ny) != (x, y):
+                broken = True
             x, y = nx, ny
     # ONE LAYER CAN COME IN SEVERAL PASSES (islands printed apart, each with its own header) and
     # a bridge has a pass at its own height between layers. Passes on one z are one layer, and
@@ -216,15 +233,17 @@ def parse_gcode(text):
     for c in layers:
         top = c["z"] + c["h"] / 2.0
         key = next((t for t in tops if t >= top - 0.01), tops[-1])
-        m = merged.setdefault(key, {"z": key - nom / 2.0, "h": nom, "seg": [], "w": [], "wall": []})
-        for k in ("seg", "w", "wall"):
+        m = merged.setdefault(key, {"z": key - nom / 2.0, "h": nom, "seg": [], "w": [], "wall": [],
+                                    "stroke": []})
+        for k in ("seg", "w", "wall", "stroke"):
             m[k] += c[k]
     out = []
     for key in sorted(merged):
         c = merged[key]
         if any(c["wall"]):
             out.append({"z": c["z"], "h": c["h"], "seg": np.array(c["seg"]),
-                        "w": np.array(c["w"]), "wall": np.array(c["wall"])})
+                        "w": np.array(c["w"]), "wall": np.array(c["wall"]),
+                        "stroke": np.array(c["stroke"])})
     return out
 
 
@@ -381,6 +400,57 @@ def sites_of(samples):
 
 
 # ── a part ───────────────────────────────────────────────────────────────────
+def seam_stacks(layers, off):
+    """SEAM sites: open wall strokes over SEAM_LONG with no other bead beside their middle third, whose ends
+    come back to the same spots (SEAM_NEAR) on SEAM_LAYERS layers or more."""
+    from scipy.spatial import cKDTree
+    found = []                                       # [layer, start, end, length, width, middle]
+    for k, c in enumerate(layers):
+        seg, w, st = c["seg"], c["w"], c["stroke"]
+        ln = np.hypot(*(seg[:, 2:] - seg[:, :2]).T)
+        opened = []
+        for q in np.unique(st[c["wall"]]):
+            i = np.flatnonzero(st == q)
+            a, b = seg[i[0], :2], seg[i[-1], 2:]
+            if ln[i].sum() >= SEAM_LONG and math.dist(a, b) > SEAM_NEAR:
+                opened.append((q, i, a, b))
+        if not opened:
+            continue
+        pts, who = _sample(seg)[:2]
+        tree = cKDTree(pts)
+        for q, i, a, b in opened:
+            rad = 1.2 * float(np.median(w[i]))
+            # an end in the open air (a free fin's) has nothing to part from
+            if not any(st[who[j]] != q for js in tree.query_ball_point([a, b], rad) for j in js):
+                continue
+            mine = np.flatnonzero(np.isin(who, i))
+            mine = mine[len(mine) // 3: 2 * len(mine) // 3 + 1]      # its ends always have neighbours
+            near = [any(st[who[j]] != q for j in js)
+                    for js in tree.query_ball_point(pts[mine], rad)]
+            if np.mean(near) < 0.5:
+                found.append((k, a, b, float(ln[i].sum()), float(np.median(w[i])), pts[mine[len(mine) // 2]]))
+    stacks = []
+    for f in found:
+        for s in stacks:
+            g = s[-1]
+            if f[0] > g[0] and min(max(math.dist(f[1], g[1]), math.dist(f[2], g[2])),
+                                            max(math.dist(f[1], g[2]), math.dist(f[2], g[1]))) <= SEAM_NEAR:
+                s.append(f)
+                break
+        else:
+            stacks.append([f])
+    out = []
+    for s in stacks:
+        if len(s) < SEAM_LAYERS:
+            continue
+        m = min(s, key=lambda f: f[3])
+        z0, z1 = layers[s[0][0]]["z"], layers[s[-1][0]]["z"]
+        at = np.array(m[5]) + np.asarray(off)
+        out.append({"kind": "SEAM", "max": m[4], "err": m[4], "vol": m[3] * m[4] * len(s) * layers[0]["h"], "z0": z0,
+                    "z1": z1, "long": m[3], "at": (float(at[0]), float(at[1]), layers[m[0]]["z"])})
+    return out
+
+
 def _rot_to_z(up):
     u = np.asarray(up, float)
     u = u / np.linalg.norm(u)
@@ -415,7 +485,7 @@ def check(V, F, up=(0, 0, 1), work=None, settings=None):
     trimesh.Trimesh(B + bed, F, process=False).export(str(stl))
     layers = parse_gcode(run_slicer(stl, work, settings))
     samples, off = measure(B, F, layers)
-    sites = sites_of(samples) + z_steps(B, F, layers)
+    sites = sites_of(samples) + z_steps(B, F, layers) + seam_stacks(layers, off)
     for s in sites:
         s["at"] = tuple((np.array(s["at"]) + (0.0, 0.0, b0)) @ R)
     sites.sort(key=lambda s: -s["vol"])
@@ -428,6 +498,10 @@ def report(sites, stats, limit=20):
     print("  %d layers, top %.2f of model %.2f: %d site(s) over %.2f"
           % (stats["layers"], stats["top"], stats["height"], len(sites), MIN_ERR))
     for s in sites[:limit]:
+        if s["kind"] == "SEAM":
+            print("    SEAM    a lone %.2f bead %.1f long, its own stroke, z %.1f..%.1f: a slit where an end meets other plastic  "
+                  "at (%.1f, %.1f, %.1f)" % (s["max"], s["long"], s["z0"], s["z1"], *s["at"]))
+            continue
         print("    %-7s %5.2f max %5.2f typical  %7.2f mm3  z %.1f..%.1f  %5.1f long  at (%.1f, %.1f, %.1f)"
               % (s["kind"], s["max"], s["err"], s["vol"], s["z0"], s["z1"], s["long"], *s["at"]))
 
@@ -458,6 +532,12 @@ def samples():
     out["teardrop"] = box(20, 12, 20).cut(
         cq.Workplane("XZ").center(0, 10).polyline(pts + [(0, 3 * math.sqrt(2))]).close()
         .extrude(20, both=True))
+    # a tube two beads thick whose one side is a lone bead (SEAM), and the two ways out of it
+    tube = cq.Workplane("XY").circle(6.6).circle(5.0).extrude(6)
+    thin = cq.Workplane("XY").box(4, 20, 6, centered=(False, True, False)).translate((4.2, 0, 0))
+    out["tube_thin_side"] = tube.cut(thin.cut(cq.Workplane("XY").circle(5.9).extrude(6)))
+    out["tube_two_beads"] = tube
+    out["tube_one_bead"] = cq.Workplane("XY").circle(5.9).circle(5.0).extrude(6)
     out["hole_vertical"] = box(20, 20, 6).cut(cq.Workplane("XY").circle(2).extrude(10))
     return out
 
@@ -471,6 +551,8 @@ def self_test():
         got[name] = check(V, F, work=root / name, settings=settings)
         print(name)
         report(got[name][0], got[name][2], 6)
+    seams = {n for n, g in got.items() if any(q["kind"] == "SEAM" for q in g[0])}
+    assert seams == {"tube_thin_side"}, seams
     return got
 
 

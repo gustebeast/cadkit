@@ -442,7 +442,7 @@ def thin_sites(V, F, FN, ev, turn, convex, nozzle_d=MEASURED_NOZZLE, layer=None,
                         angle=0.0, band=band if hard.any() else None, hint="a boolean's leftover: no slicer lays it" if kind == "RESIDUE"
                         else ("under a bead: under 0.30 the slicer drops it, from there it prints a 0.69 bead, "
                                          "fatter than drawn; check it with slicer_check" if hard.any() else
-                                         "single-bead material: fine if you meant it, it prints as one line")))
+                                         "one line of plastic: sound as a whole loop, but where it meets a thicker wall it is a stroke of its own and prints a slit at each end: two beads, or check SEAM with slicer_check")))
     out.sort(key=lambda s: (s["tier"], -s["volume"]))
     return out
 
