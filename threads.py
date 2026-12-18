@@ -534,3 +534,36 @@ def cut_multistart_thread(blank, minor_d, major_d, spacing, starts, length, z=0.
     Nothing runs out above or below the span any more. Returns the threaded solid
     (un-healed)."""
     return _rethread(blank, minor_d, major_d, spacing, starts, z, z + length, 0.0)
+
+
+def _self_test() -> int:
+    """python3.12 -m cadkit.threads: a rod is one valid solid between its core and its crests, exactly its
+    length; and helical_body refuses a body that is not its section swept (its own Pappus check)."""
+    bad = 0
+
+    def check(what, ok, detail=""):
+        nonlocal bad
+        bad += not ok
+        print("%-4s %s%s" % ("ok" if ok else "FAIL", what, ("  " + detail) if detail and not ok else ""))
+
+    minor, major, pitch, length = 6.0, 8.0, 2.0, 10.0
+    rod = threaded_rod(minor, major, pitch, length)
+    bb, v = rod.val().BoundingBox(), rod.val().Volume()
+    lo, hi = math.pi * minor ** 2 / 4 * length, math.pi * major ** 2 / 4 * length
+    check("threaded_rod: one valid solid", rod.val().isValid() and rod.solids().size() == 1)
+    check("threaded_rod: its crests at the major diameter, its ends at 0 and the length",
+          abs(bb.xlen - major) < 0.02 and abs(bb.zmin) < 0.01 and abs(bb.zmax - length) < 0.01,
+          "%.3f across, z %.3f..%.3f" % (bb.xlen, bb.zmin, bb.zmax))
+    check("threaded_rod: more than its core, less than its envelope", lo < v < hi, "%.1f in %.1f..%.1f" % (v, lo, hi))
+    sq = [(3.0, -1.0), (4.0, -1.0), (4.0, 0.0), (3.5, 0.0), (3.5, 1.0), (3.0, 1.0)]     # wall 3..3.5, a square ridge to 4
+    body = helical_body(sq, 2.0, 0.0, 6.0)
+    want = (math.pi * (3.5 ** 2 - 3.0 ** 2) + math.pi * (4.0 ** 2 - 3.5 ** 2) / 2) * 6.0
+    check("helical_body: a square ridge on a tube holds what its section sweeps",
+          body.solids().size() == 1 and abs(body.val().Volume() - want) / want < 2e-3,
+          "%.2f, want %.2f" % (body.val().Volume(), want))
+    print("cadkit.threads self-test: %s" % ("%d FAILED" % bad if bad else "OK"))
+    return bad
+
+
+if __name__ == "__main__":
+    raise SystemExit(_self_test())

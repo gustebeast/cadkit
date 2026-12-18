@@ -279,7 +279,6 @@ def unconfirmed(table):
 
 
 def _self_test():
-    import itertools
 
     po = PrintOrientation
     # build_dir

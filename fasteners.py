@@ -812,53 +812,6 @@ def measured_bite(solid, pnt, direction, spec, has_pocket=True, max_scan=40.0, s
     return round(bite, 3)
 
 
-def measured_bite(solid, pnt, direction, spec, has_pocket=True, max_scan=40.0, step=0.02):
-    """REAL self-tap length left in a finished solid, below the pocket.
-
-    A nominal `depth` says nothing about a through-bore crossing a thin wall —
-    e.g. a full-width Ø2.2 bore through a 4.6 mm wall nominally has 20 mm of
-    'bite' but really has 1.1 mm. Only the solid knows.
-
-    Walks the finished solid just past the pocket and counts the contiguous run
-    where BOTH hold: inside the bore radius is VOID (the self-tap hole is really
-    there) and just outside it is MATERIAL (there is plastic for the thread to
-    cut). Either condition failing ends the bite — so a bore that runs out of
-    wall, and a wall that runs out of bore, both report honestly.
-
-    `solid` is a cq.Shape/Solid (pass `part.val()`). `pnt`/`direction` are the
-    anchor's mouth and bore direction, as handed to cut_anchor().
-    """
-    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
-    from OCP.TopAbs import TopAbs_IN, TopAbs_ON
-    from OCP.gp import gp_Pnt
-
-    clf = BRepClass3d_SolidClassifier(solid.wrapped)
-
-    def inside(v):
-        clf.Perform(gp_Pnt(v.x, v.y, v.z), 1e-7)
-        return clf.State() in (TopAbs_IN, TopAbs_ON)
-
-    ax = _unit(direction)
-    perp = cq.Vector(0, 0, 1) if abs(ax.z) < 0.9 else cq.Vector(1, 0, 0)
-    perp = ax.cross(perp).normalized()
-    mouth = cq.Vector(*pnt)
-    r_in = 0.40 * spec.selftap_d / 2.0                                  # inside the bore
-    r_out = 0.5 * (spec.selftap_d / 2.0 + spec.insert_pilot_d / 2.0)    # bore..pocket annulus
-    o_in = mouth + perp.multiply(r_in)
-    o_out = mouth + perp.multiply(r_out)
-
-    t = (spec.insert_depth if has_pocket else 0.0) + step / 2.0
-    bite = 0.0
-    while t <= max_scan:
-        if inside(o_in + ax.multiply(t)):          # bore ended — no hole left
-            break
-        if not inside(o_out + ax.multiply(t)):     # wall ended — no plastic left
-            break
-        bite += step
-        t += step
-    return round(bite, 3)
-
-
 def assert_bite(solid, pnt, direction, spec, short_bite=None, label=""):
     """Raise unless the MEASURED bite clears spec.min_bite. `short_bite='…'`
     acknowledges a known-thin site (the same escape cut_anchor takes)."""
@@ -1061,3 +1014,41 @@ class ScrewJoint:
     def dummies(self, screw_name, insert_name):
         """[(name, workplane)] for the assembly: the screw seated, the insert in its pocket."""
         return [(screw_name, self.screw_dummy()), (insert_name, self.insert_dummy())]
+
+
+def _self_test() -> int:
+    """python3.12 -m cadkit.fasteners: every size's insert in both of its pockets, and the screws."""
+    vol = lambda w: sum(s.Volume() for s in w.solids().vals())    # noqa: E731
+    down, bad = (0.0, 0.0, -1.0), 0
+
+    def check(what, ok, detail=""):
+        nonlocal bad
+        bad += not ok
+        print("%-4s %s%s" % ("ok" if ok else "FAIL", what, ("  " + detail) if detail and not ok else ""))
+
+    for name, spec in (("M2", M2), ("M3", M3), ("M4", M4)):
+        ins = fitted_insert(spec, (0, 0, 0), down)
+        for mode in (HEAT_SET, NUT):
+            block = cq.Workplane("XY").box(20, 20, 20).translate((0, 0, -10))
+            cut = block.cut(fitted_insert_cutter(spec, (0, 0, 0), down, mode, overshoot=1.0, roof=False))
+            depth = spec.insert_depth if mode == HEAT_SET else nut_depth(spec)
+            shared = vol(ins.intersect(cut))
+            check("%s %s pocket: one valid solid, the insert in it without touching, not deeper than drawn" % (name, mode),
+                  cut.val().isValid() and cut.solids().size() == 1 and shared < 1e-6 and spec.insert_l <= depth + 1e-9,
+                  "shared %.4f mm3, insert %.2f long in %.2f" % (shared, spec.insert_l, depth))
+        check("%s a nut's pocket is wider than a heat-set's" % name,
+              spec.insert_pocket_d(NUT, down, None, None) > spec.insert_pocket_d(HEAT_SET, down, None, None))
+        check("%s the screw's clearance hole is over its thread" % name, spec.shaft_clr_d > spec.screw_d)
+        s = screw(spec, 10.0)
+        check("%s screw(10): one valid solid" % name, s.val().isValid() and s.solids().size() == 1)
+    try:
+        screw(M3)
+        check("a size with no stock length asks for one", False)
+    except Exception:
+        check("a size with no stock length asks for one", True)
+    print("cadkit.fasteners self-test: %s" % ("%d FAILED" % bad if bad else "OK"))
+    return bad
+
+
+if __name__ == "__main__":
+    raise SystemExit(_self_test())

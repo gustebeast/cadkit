@@ -51,7 +51,6 @@ import math
 
 import cadquery as cq
 
-from ..orientation import PrintOrientation
 from ..step_export import print_pose
 
 __all__ = ["CANDIDATES", "measure", "suggest", "report"]

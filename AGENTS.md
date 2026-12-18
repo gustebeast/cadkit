@@ -99,6 +99,10 @@ Two layers of reusable capability back a cadkit project:
   never rely on remembering to `subtree pull` each repo by hand — that forgotten
   step IS the drift. (Read `cadkit/README.md` → "Changing cadkit" for the details.)
 
+**After changing a shared cadkit module, run its self-tests:** `python3.12 -m cadkit.tools.selftest`
+(all of them, ~15 s; a word after it picks by name, `--list` shows each one's own command). A module
+that gets a self-test is added to that file's list.
+
 ## The build loop
 Build with `python3.12 -m src.build` from the project folder. That builds every part
 (print STEPs only for what is queued in step_files/, see STEP conventions) **and** refreshes the model in the web viewer via `show()` — no separate

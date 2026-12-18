@@ -101,7 +101,7 @@ def jst_side(W, D, H, n=4, pitch=2.0, series=None, smt=True, ways=None, pads_y=N
     and the two solder tabs that hold the part down, one at each end. The outline and
     height are the footprint's and the CAD's; the pocket is JST_SERIES; the tabs and tails
     are a likeness."""
-    from cadkit.pcb import JST_SERIES, JST_FIT
+    from cadkit.pcb import JST_SERIES
     s = JST_SERIES.get(series)
     xs = list(ways) if ways else _ways(n, pitch)
     if s is None or smt not in s["side"]:

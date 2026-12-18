@@ -792,3 +792,27 @@ def halves(tenon, socket, c, L, g, host_w, size=None, relief="socket", drop=0.0)
         cavity = cavity.union(cq.Workplane("XY").newObject([mouth]).faces("<Z").wires().toPending()
                               .extrude(-(drop + 0.01)))
     return token, cavity, S
+
+
+def _self_test() -> int:
+    """python3.12 -m cadkit.fitted_joint: every printed pair's joint, as halves() draws it at the clearance
+    suggest() gives -- nothing shared as fitted or slid along, caught when pulled off its face."""
+    vol = lambda w: sum(s.Volume() for s in w.solids().vals())    # noqa: E731
+    bad, L, host_w = 0, 20.0, 16.0
+    for tenon, socket in sorted(CLEARANCE):
+        g = suggest(tenon, socket, length=L)
+        tok, cavity, _S = halves(tenon, socket, g.c, L, g.c, host_w)
+        host = (cq.Workplane("XY").box(L, host_w, 12.0, centered=(False, True, False))
+                .translate((0, 0, g.c)).cut(cavity))
+        fitted, slid = vol(tok.intersect(host)), vol(tok.translate((5.0, 0, 0)).intersect(host))
+        pulled = vol(tok.translate((0, 0, 1.0)).intersect(host))
+        ok = (tok.val().isValid() and host.val().isValid() and fitted < 1e-6 and slid < 1e-6 and pulled > 1.0)
+        bad += not ok
+        print("%-4s %-4s in %-4s c %.3f: shared %.4f, slid 5 %.4f, pulled 1 off %.1f mm3"
+              % ("ok" if ok else "FAIL", tenon, socket, g.c, fitted, slid, pulled))
+    print("cadkit.fitted_joint self-test: %s" % ("%d FAILED" % bad if bad else "OK"))
+    return bad
+
+
+if __name__ == "__main__":
+    raise SystemExit(_self_test())
