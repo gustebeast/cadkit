@@ -47,6 +47,7 @@ TESTS = [
     ("cadkit.threads", []),
     ("cadkit.print_corners", ["--test"]),
     ("cadkit.print_queue", ["--self-test"]),
+    ("cadkit.tools.check_kept_keys", []),         # the cache key moves when what a part reads is edited
     ("cadkit.slicer_check", ["--test"]),          # needs the slicer installed; slowest (~10 s)
 ]
 TIMEOUT = 600.0

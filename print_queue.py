@@ -172,9 +172,13 @@ def mine(project=None) -> dict:
     return {f: e for f, e in entries(project).items() if e.get("source") == wt}
 
 
+BEING_WRITTEN_S = 600.0      # how long an entry may stand with no file before a sweep takes it
+
+
 def sweep(project=None) -> list:
     """Delete every file in step_files/ that has no queue entry (the queue and its lock
-    excepted), and every entry whose file is gone. Returns the names removed. Entries
+    excepted), and every entry whose file is gone and was not registered in the last ten
+    minutes. Returns the names removed. Entries
     are never dropped for belonging to another worktree."""
     d = step_dir(project)
     gone = []
@@ -185,7 +189,17 @@ def sweep(project=None) -> list:
                 continue
             p.unlink()
             gone.append(p.name)
+        now = datetime.datetime.now()
         for f in [f for f in q if not (d / f).exists()]:
+            # an entry is made BEFORE its file (register), and a STEP takes seconds to write: an
+            # entry this fresh with no file yet is another agent's export under way, and dropping
+            # it left the file unregistered for the next sweep to delete (2026-12-17)
+            try:
+                fresh = (now - datetime.datetime.fromisoformat(q[f].get("written", ""))).total_seconds() < BEING_WRITTEN_S
+            except (TypeError, ValueError):
+                fresh = False
+            if fresh:
+                continue
             del q[f]
             gone.append(f + " (entry: its file was gone)")
         _write(d, q)

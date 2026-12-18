@@ -279,8 +279,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         folder, name, page = self._where(path)
         if folder is None:
             if path == "/where.json":       # which server this is (ensure_server asks)
+                # (the page gone = the worktree this server was started from was removed, which
+                # Linux allows under a running process: answer all the same, as a page older than
+                # any, so the next view replaces this server. Unanswered, the port read as "held by
+                # something that is not cadkit's web view" and nothing could refresh, 2026-12-17)
+                try:
+                    page_t = PAGE.stat().st_mtime_ns
+                except OSError:
+                    page_t = 0
                 return self._json({"server": "cadkit.web.view", "proto": PROTO, "page": str(PAGE),
-                                   "page_t": PAGE.stat().st_mtime_ns, "pid": os.getpid()})
+                                   "page_t": page_t, "pid": os.getpid()})
             if path in ("/", "/dev/", "/index.html"):
                 # an old address (the server's root): the project opened last
                 rows = sorted(self.projects.listing(), key=lambda r: -r["opened"])

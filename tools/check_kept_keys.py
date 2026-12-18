@@ -150,6 +150,23 @@ def main() -> int:
             k3 = _key(probe, "probe_outer")[0]
             check(f"nested kept, {label}: nothing edited", k2, k3, want_change=False)
 
+        # a module reached only by a `from` import INSIDE the builder (2026-12-17: none of these
+        # three moved the key; only `from probe_inner import inner` above was tried)
+        pkg = os.path.join(probe, "probe_pkg")
+        os.makedirs(pkg, exist_ok=True)
+        _write(pkg, "__init__", "")
+        for label, line, use in (("from . import mod", "from . import inner as I", "I.SCALE"),
+                                 ("from .mod import NAME", "from .inner import SCALE", "SCALE"),
+                                 ("from pkg import mod", "from probe_pkg import inner as I", "I.SCALE")):
+            _write(pkg, "outer", "def outer(x):\n    %s\n    return x * %s\n" % (line, use))
+            _write(pkg, "inner", "SCALE = 1.0\n")
+            k0 = _key(probe, "probe_pkg.outer")[0]
+            _write(pkg, "inner", "SCALE = 2.0\n")
+            k1 = _key(probe, "probe_pkg.outer")[0]
+            check(f"import inside the body, {label}: the module's constant edited", k0, k1)
+            k2 = _key(probe, "probe_pkg.outer")[0]
+            check(f"import inside the body, {label}: nothing edited", k1, k2, want_change=False)
+
         box = "(M.Box(3),)"
         for label, memo, key in (("weak memo", "weakref.WeakKeyDictionary()", "o"),
                                  ("kept.Memo", "Memo()", "o.v")):

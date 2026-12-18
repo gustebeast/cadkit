@@ -491,6 +491,19 @@ class _Namer:
                     c = _closure(name)
                     h.update(("imp:%s:%s" % (name, c)).encode())
                     continue
+                if kind == "from":
+                    level, names = attr
+                    try:
+                        base = importlib.util.resolve_name(
+                            "." * level + name, g.get("__package__") or f.__module__.rpartition(".")[0]
+                        ) if level else name
+                    except (ImportError, ValueError):
+                        base = None
+                    for m in ([base] + [base + "." + n for n in names if n != "*"]) if base else ():
+                        c = _closure(m)
+                        if c is not None:              # (a name that is no module of the project:
+                            h.update(("from:%s:%s" % (m, c)).encode())    # nothing to add)
+                    continue
                 if kind == "env":
                     h.update(("env:%s=%r" % (name, os.environ.get(name))).encode())
                     continue
@@ -559,7 +572,8 @@ def _reads(code):
     """(kind, name, attr) for every global this code (and its nested code) reads:
     ("global", name, attr-or-None) -- `name` itself, or `name.attr` when the global is
     only ever used for one attribute in that spot -- and ("import", module, None) for
-    a module it imports or names in a string to import_module/__import__."""
+    a module it imports or names in a string to import_module/__import__, and
+    ("from", module, (level, names)) for a `from ... import ...` in its body."""
     out = []
     instrs = list(dis.get_instructions(code))
     for i, ins in enumerate(instrs):
@@ -575,6 +589,15 @@ def _reads(code):
                 out.append(("global", name, None))
         elif op == "IMPORT_NAME":
             out.append(("import", ins.argval, None))
+            # `from . import deck as D`, `from .deck import X`, `from src import dimensions`: the
+            # name alone is "", "deck" or "src", which is no module or only a package's
+            # __init__, so the module really read was not in the key and an edit to it gave back
+            # the stale part (2026-12-17; 99 such lines in one project's builders). The level
+            # and the names are the two constants loaded just before.
+            if i >= 2 and all(x.opname == "LOAD_CONST" for x in instrs[i - 2:i]):
+                level, names = instrs[i - 2].argval, instrs[i - 1].argval
+                if isinstance(level, int) and (level or names):
+                    out.append(("from", ins.argval, (level, tuple(names or ()))))
         elif op == "LOAD_CONST" and isinstance(ins.argval, str):
             if _ENV_NAME.match(ins.argval):
                 out.append(("env", ins.argval, None))       # os.environ.get("PI_NO_CRADLE")

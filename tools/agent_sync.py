@@ -96,7 +96,7 @@ so a manual merge never leaves the hook/banner nagging forever.
 
 Typical flow (<name> is the contributor's task, e.g. the subsystem they own)
   human: "let's go multi-agent; the second chat is a sub-agent named <name>"
-  lead (once):  python3.12 cadkit/tools/agent_sync.py watch     # <-- in the BACKGROUND; re-arms ITSELF
+  lead (once):  python3.12 cadkit/tools/agent_sync.py watch     # <-- in the BACKGROUND; ONE-SHOT: arm it again when it wakes you
   contributor:  python3.12 cadkit/tools/agent_sync.py join <name>   # -> cd the printed dir
                 ...edit, then...
                 python3.12 cadkit/tools/agent_sync.py scope --set src.<your_module>  # once
@@ -110,12 +110,30 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-STALE_LOCK_S = 1200          # a build.lock older than this is presumed dead and stolen
+STALE_LOCK_S = 3600          # a build.lock older than this is presumed dead and stolen, where its
+                             # process cannot be asked (Windows). It was 1200 and a full build
+                             # takes 1000-1100 s: a slow one would have had its lock taken, and
+                             # then deleted the second build's on its way out (2026-12-17)
+
+
+def _pid_alive(pid):
+    """True / False for a process of this machine, None where that cannot be asked without risk
+    (Windows: os.kill(pid, 0) there SENDS Ctrl-C)."""
+    if os.name == "nt" or not pid:
+        return None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True              # it is there, and not ours to signal
+    return True
 
 
 # ── git helpers ───────────────────────────────────────────────────────────────
@@ -199,8 +217,9 @@ def cmd_join(name: str):
     branch = f"agent/{name}"
     main = main_worktree()
     wt = main.parent / f"{main.name}-{name}"
-    existing = {p for p in git("worktree", "list").splitlines()}
-    if any(str(wt) in e for e in existing):
+    # the path itself, not a line that has it somewhere: `join bran` found "...-branner"
+    existing = {e.split()[0] for e in git("worktree", "list").splitlines() if e.strip()}
+    if str(wt) in existing or wt.as_posix() in existing:
         print(f"worktree already exists: {wt}\n  cd \"{wt}\"")
         return
     branches = git("branch", "--list", branch)
@@ -341,8 +360,8 @@ def cmd_msg(to: str, text: str):
     if not git("rev-parse", "--verify", "--quiet", dest, check=False).strip():
         raise SystemExit(f"no such recipient: {to} (branch '{dest}' does not exist).\n"
                          f"Agents currently on this repo:\n  " +
-                         "\n  ".join(b.strip().lstrip("* ") for b in
-                                     git("branch", "--list", "agent/*").splitlines()) or "  (none)")
+                         ("\n  ".join(b.strip().lstrip("* ") for b in
+                                      git("branch", "--list", "agent/*").splitlines()) or "(none)"))
     me = cur_branch()
     if dest == me:
         raise SystemExit("that's your own mailbox.")
@@ -430,7 +449,7 @@ def _print_pending_banner():
 
 
 def _rearm_note() -> str:
-    """What to say about the listener AFTER a lead command. `watch` arms its own
+    """What to say about the listener AFTER a lead command. `watch` is one-shot.
     Reports the ACTUAL state rather than always saying "re-arm": advice that is
     usually wrong gets ignored on the one occasion it matters."""
     if _watch_lock_fresh():
@@ -589,6 +608,7 @@ def cmd_take(name: str):
 
 def cmd_drop(name: str):
     _lead_only("drop", "Discarding a merge request is an integration decision.")
+    name = name.removeprefix("agent/")        # as `take` accepts, and as the inbox prints it
     p = sync_dir() / "inbox" / f"{slug('agent/' + name)}.json"
     if p.exists():
         p.unlink()
@@ -608,8 +628,13 @@ def cmd_build(extra):
             ts = float(lock.read_text().splitlines()[1])
         except Exception:
             ts = 0.0
-        if time.time() - ts < STALE_LOCK_S:
-            raise SystemExit(f"another build holds {lock.name}:\n  {lock.read_text().splitlines()[0]}\n"
+        said = (lock.read_text().splitlines() or [""])[0]
+        m = re.search(r"pid=(\d+)", said)
+        alive = _pid_alive(int(m.group(1))) if m else None
+        # its process is asked first: a live build is never robbed however long it runs, and one
+        # that was interrupted (its lock left behind) does not hold the next for an hour
+        if alive or (alive is None and time.time() - ts < STALE_LOCK_S):
+            raise SystemExit(f"another build holds {lock.name}:\n  {said}\n"
                              "wait for it to finish, or delete the lock if it's dead.")
         lock.unlink(missing_ok=True)          # stale -> steal
     lock.write_text(f"{holder}\n{time.time()}\n")
@@ -695,8 +720,8 @@ def cmd_hook():
     """The LEAD's `UserPromptSubmit` hook (wire it in the project's session settings). It runs on the
     lead's NEXT prompt -- whatever that prompt is about -- and, if the inbox holds a request,
     prints a loud notice that the harness injects into the lead's context. It reports
-    whether a listener is actually armed (`watch` keeps one alive by spawning its own
-    successor), so the banner nags to START one only when there really is none —
+    whether a listener is actually armed (`watch` is one-shot: the lead arms it again each
+    time it wakes), so the banner nags to START one only when there really is none —
     a pending request that a live listener has simply not been taken from yet is not a
     fault. This is how a missing listener self-heals the moment the lead is prompted,
     with no human relay. Stays SILENT (no output) when the inbox is empty or this isn't the
@@ -763,7 +788,7 @@ def main():
     sub.add_parser("drop").add_argument("name")
     b = sub.add_parser("build"); b.add_argument("args", nargs=argparse.REMAINDER)
     sub.add_parser("status")
-    w2 = sub.add_parser("watch")    # SELF-RE-ARMING listener (prefer over `wait`)
+    w2 = sub.add_parser("watch")    # one-shot listener: wakes on a request, then is armed again by hand
     w2.add_argument("--poll", type=float, default=5.0)
     sc = sub.add_parser("scope")    # who owns which portion of the model
     sc.add_argument("--set", dest="module", metavar="MODULE",
