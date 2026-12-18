@@ -3,7 +3,6 @@ command runs in. memgate_linux.py offers the same names."""
 import ctypes
 import ctypes.wintypes as wt
 import msvcrt
-import os
 import re
 import subprocess
 

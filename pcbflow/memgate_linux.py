@@ -15,7 +15,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import time
 
 GB = 1 << 30
 _PAGE = os.sysconf("SC_PAGE_SIZE")

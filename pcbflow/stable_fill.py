@@ -26,7 +26,6 @@ import hashlib
 import os
 import re
 import tempfile
-import time
 
 import numpy as np
 import pcbnew

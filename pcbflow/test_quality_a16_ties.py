@@ -63,6 +63,8 @@ def main(stem):
 
 
 if __name__ == "__main__":
+    import _testargs
+    _testargs.need(1, '<stem> of a board with a Kelvin tie, e.g. the brain board: PB_VCC -NT- PB_VCC_K')
     good = main(os.path.abspath(sys.argv[1]))
     sys.stdout.flush()
     os._exit(0 if good else 1)

@@ -100,8 +100,10 @@ Two layers of reusable capability back a cadkit project:
   step IS the drift. (Read `cadkit/README.md` → "Changing cadkit" for the details.)
 
 **After changing a shared cadkit module, run its self-tests:** `python3.12 -m cadkit.tools.selftest`
-(all of them, ~15 s; a word after it picks by name, `--list` shows each one's own command). A module
-that gets a self-test is added to that file's list.
+(all of them, ~20 s; a word after it picks by name, `pcbflow` for the board flow's; `--list` shows
+each one's own command). A module that gets a self-test is added to that file's list; a board-flow
+test is found by its name (`pcbflow/test_*.py`) and, when it works on a real board, says SKIP without
+one through `_testargs.need` instead of crashing.
 
 ## The build loop
 Build with `python3.12 -m src.build` from the project folder. That builds every part

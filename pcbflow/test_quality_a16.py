@@ -220,6 +220,8 @@ def main(stem):
 
 
 if __name__ == "__main__":
+    import _testargs
+    _testargs.need(1, '<stem> of a routed board, e.g. elec/out/main')
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if not args:
         raise SystemExit(__doc__)

@@ -11,6 +11,8 @@ Exit 0 = PASS. In memory only.
 """
 import os
 import sys
+import _testargs  # noqa: E402
+_testargs.need(1, '<stem> of a brain_board run, e.g. rPS_13c1/output_board')
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)

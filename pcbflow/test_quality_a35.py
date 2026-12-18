@@ -15,6 +15,8 @@ Exit 0 = PASS. In memory only: the board's notes are replaced, nothing is writte
 """
 import os
 import sys
+import _testargs  # noqa: E402
+_testargs.need(1, '<stem> of any routed board')
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)

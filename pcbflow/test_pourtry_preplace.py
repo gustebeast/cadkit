@@ -11,7 +11,6 @@ No board. Two 2-pad resistors R1 / R2 and an IC U1 in a region `g` that binds U1
   4  copper on R2 while R2 is not held                    -> declared copper on an unheld part
 Exit 0 = PASS.
 """
-import copy
 import os
 import sys
 

@@ -19,6 +19,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import _testargs  # noqa: E402
+_testargs.need(1, "<dir> holding rPS_sqe1's UNROUTED board as b.kicad_pcb / b.kicad_pro / b.board.json")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)

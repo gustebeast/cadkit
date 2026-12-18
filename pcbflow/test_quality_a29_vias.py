@@ -42,6 +42,8 @@ def drop_returns(b):
 
 
 if __name__ == "__main__":
+    import _testargs
+    _testargs.need(1, '<stem> of a board with BST_HO on In2')
     st = os.path.abspath(sys.argv[1]); ok = True
     r0 = rows(st); c0 = bool(r0) and r0[0][0] == "ok" and "each with a GND via" in r0[0][1]
     print("PASS" if c0 else "FAIL", " 0 as laid:", r0)

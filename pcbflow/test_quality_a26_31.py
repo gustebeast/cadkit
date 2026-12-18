@@ -19,6 +19,8 @@ Each case is reverted before the next. Exit code 0 = every case answered as it s
 """
 import os
 import sys
+import _testargs  # noqa: E402
+_testargs.need(1, "<stem> of a brain_board run with esc10's quality notes")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)

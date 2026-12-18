@@ -13,7 +13,6 @@ Exit 0 = PASS.
 """
 import os
 import sys
-import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)

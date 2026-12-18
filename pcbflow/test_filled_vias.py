@@ -20,6 +20,8 @@ import os
 import shutil
 import subprocess
 import sys
+import _testargs  # noqa: E402
+_testargs.need(1, '<run dir> holding output_board.kicad_pcb + .board.json (brain_board pv_s1)')
 import tempfile
 import types
 

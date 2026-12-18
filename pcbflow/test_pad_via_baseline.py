@@ -26,6 +26,8 @@ Exit 0 = PASS. The run dir is not written.
 import os
 import re
 import sys
+import _testargs  # noqa: E402
+_testargs.need(1, '<run dir> holding output_board.kicad_pcb (brain_board vip_s2)')
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -9,6 +9,8 @@ back inside the band (outline grown 0.6 mm). Before the wall it re-laid 5; after
 Works on the loaded board in memory, never saves. Exit 0 = PASS.
 """
 import sys, os, json
+import _testargs  # noqa: E402
+_testargs.need(2, '<pcbflow dir> <stem> of a finished brain board')
 try:
     import wx; wx.DisableAsserts()
 except Exception: pass
